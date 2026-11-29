@@ -20664,7 +20664,9 @@ addEventListener("message", (e) => {
       x += `<sheetViews><sheetView workbookViewId="0"${s === sh ? ' tabSelected="1"' : ""}${s.grid === false ? ' showGridLines="0"' : ""}${s.heads === false ? ' showRowColHeaders="0"' : ""}${zoom !== 100 ? ` zoomScale="${zoom}"` : ""}>`
       if (s.freeze.r || s.freeze.c) x += `<pane${s.freeze.c ? ` xSplit="${s.freeze.c}"` : ""}${s.freeze.r ? ` ySplit="${s.freeze.r}"` : ""} topLeftCell="${addr(s.freeze.r, s.freeze.c)}" activePane="${s.freeze.r && s.freeze.c ? "bottomRight" : s.freeze.r ? "bottomLeft" : "topRight"}" state="frozen"/>`
       x += "</sheetView></sheetViews>"
-      x += `<sheetFormatPr defaultRowHeight="${((s.rows.def - 2) * 72) / 96}"${s.rows.def !== DEF_ROW_H ? ' customHeight="1"' : ""}${s.rows.levels.size ? ` outlineLevelRow="${maxLevel(s.rows)}"` : ""}${s.cols.levels.size ? ` outlineLevelCol="${maxLevel(s.cols)}"` : ""}/>`
+      // defaultColWidth: Durar's default column (88 px) is wider than Excel's (64 px); without it every
+      // column left at its default comes out narrower in Excel and long numbers show as ####
+      x += `<sheetFormatPr defaultColWidth="${Math.max(0, (s.cols.def - 5) / 7).toFixed(2)}" defaultRowHeight="${((s.rows.def - 2) * 72) / 96}"${s.rows.def !== DEF_ROW_H ? ' customHeight="1"' : ""}${s.rows.levels.size ? ` outlineLevelRow="${maxLevel(s.rows)}"` : ""}${s.cols.levels.size ? ` outlineLevelCol="${maxLevel(s.cols)}"` : ""}/>`
       // columns
       const colKeys = [...new Set([...s.cols.sizes.keys(), ...s.cols.hidden, ...s.cols.levels.keys(), ...s.cols.styles.keys()])].sort((a, b) => a - b)
       if (colKeys.length) {
@@ -20901,6 +20903,7 @@ addEventListener("message", (e) => {
       }
       pv.relId = relId
       pv.sheetRel = (r) => rels.push(r)
+      pv.nfOf = nfOf
       for (const p of s.pivots || []) xlsxPivot(p, s, pv)
       x += "</worksheet>"
       files.push({ name: `xl/worksheets/sheet${si + 1}.xml`, data: x })
@@ -22663,9 +22666,41 @@ addEventListener("message", (e) => {
     }
   }
 
+  /* A calculated field's formula as Excel writes it (no "=", field names quoted when needed), or
+     null when it uses anything but field names, numbers and arithmetic: Excel's calculated fields
+     can't take Durar's functions, so such a field stays out of the Excel PivotTable. */
+  function pivotCalcFormula(formula, head) {
+    let expr = String(formula || "").trim().replace(/^=/, "")
+    if (!expr) return null
+    const names = [...head].sort((x, y) => y.length - x.length)
+    const used = []
+    const token = (n) => "\u0001" + (used.push(n) - 1) + "\u0002"
+    expr = expr.replace(/\[([^\]]+)\]/g, (m, n) => (head.includes(n.trim()) ? token(n.trim()) : m))
+    for (const n of names) expr = expr.replace(new RegExp("(^|[^\\w.\\u0001])" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w.])", "g"), (m, pre) => pre + token(n))
+    if (!/^[\d\s.+\-*/^()%\u0001\u0002]*$/.test(expr) || !used.length) return null
+    return expr.replace(/\u0001(\d+)\u0002/g, (m, k) => (/^[A-Za-z_][\w.]*$/.test(used[+k]) ? used[+k] : "'" + used[+k].replace(/'/g, "''") + "'"))
+  }
+
+  /* The number format Durar shows for value k of pivot p: the format on its first number cell. */
+  function pivotValueFormat(p, s, k, nV, vf) {
+    if (vf.show && vf.show !== "normal") return "0.00%"
+    if (vf.nf) return vf.nf
+    const [r1, c1, r2, c2] = p.out
+    const first = c1 + Math.max(1, (p.rows || []).length) + k
+    for (let c = first; c <= c2; c += Math.max(1, nV))
+      for (let r = r1; r <= r2; r++) {
+        if (typeof wb.getValue(s.id, r, c) !== "number") continue
+        const nf = s.styleAt(r, c)?.nf
+        if (nf && nf !== "General") return nf
+      }
+    return vf.agg === "count" || vf.agg === "countNums" || vf.agg === "distinct" ? "#,##0" : "#,##0.00"
+  }
+
   /* Writes one PivotTable (definition + cache + empty records) for pivot p on sheet s.
      Excel rebuilds the results when it opens the file (refreshOnLoad). Returns false when
-     the pivot uses something Excel would read differently; its cells still carry the values. */
+     the pivot uses something Excel would read differently; its cells still carry the values.
+     Laid out like Durar draws it: tabular form (field names as headers, not "Row Labels"), the
+     same number formats, subtotals and sort order, and a style in the same light colours. */
   function xlsxPivot(p, s, out) {
     if (!p.out || !p.at) return false
     const uses = [...(p.rows || []), ...(p.cols || []), ...(p.filters || [])]
@@ -22707,33 +22742,65 @@ addEventListener("message", (e) => {
       const xml = list.map((v) => (v == null ? "<m/>" : allNum ? `<n v="${v}"/>` : typeof v === "boolean" && !allNum ? `<s v="${v ? "TRUE" : "FALSE"}"/>` : `<s v="${xesc(plainText(v))}"/>`)).join("")
       return `<cacheField name="${xesc(name)}" numFmtId="0"><sharedItems${attrs}${blank ? ' containsBlank="1"' : ""} count="${list.length}">${xml}</sharedItems></cacheField>`
     })
+    // calculated fields become Excel calculated fields (after the source columns, as Excel keeps them)
+    const calcs = []
+    for (const c of p.calc || []) {
+      const name = String(c.name || "").trim()
+      const formula = pivotCalcFormula(c.formula, head)
+      if (name && formula && !head.some((h0) => h0.toLowerCase() === name.toLowerCase())) calcs.push({ name, formula, fld: head.length + calcs.length })
+    }
+    for (const c of calcs) cacheFields.push(`<cacheField name="${xesc(c.name)}" numFmtId="0" formula="${xesc(c.formula)}" databaseField="0"/>`)
+    // the values in Durar's order: value fields, then calculated fields
+    const allVals = [...valsF.map((v) => ({ ...v, fld: fi(v.f) })), ...calcs.map((c) => ({ f: c.name, agg: "calc", name: c.name, fld: c.fld }))]
+    const nV = (p.vals || []).length + (p.calc || []).length
+    const subtotals = p.opts?.subtotals !== false
+    const sortOf = (i) => {
+      const f = [...(p.rows || []), ...(p.cols || [])].find((x) => fi(x.f) === i)
+      return f?.sort === "desc" ? ' sortType="descending"' : f?.sort === "asc" ? ' sortType="ascending"' : ""
+    }
     const filterOf = new Map((p.filters || []).map((f) => [fi(f.f), f.sel ? new Set(f.sel.map(String)) : null]))
     const pivotFields = head.map((_, i) => {
       const isVal = valsF.some((v) => fi(v.f) === i)
       const ax = rowsF.includes(i) ? "axisRow" : colsF.includes(i) ? "axisCol" : pageF.includes(i) ? "axisPage" : null
-      if (!ax) return `<pivotField${isVal ? ' dataField="1"' : ""} showAll="0"/>`
+      if (!ax) return `<pivotField${isVal ? ' dataField="1"' : ""} compact="0" outline="0" showAll="0"/>`
       const sel = filterOf.get(i)
       const list = items.get(i)
       const its = list.map((v, k) => `<item x="${k}"${sel && !sel.has(String(plainText(v ?? ""))) ? ' h="1"' : ""}/>`).join("")
-      return `<pivotField axis="${ax}"${isVal ? ' dataField="1"' : ""}${sel ? ' multipleItemSelectionAllowed="1"' : ""} showAll="0"><items count="${list.length + 1}">${its}<item t="default"/></items></pivotField>`
+      const sub = subtotals || ax === "axisPage"
+      return `<pivotField axis="${ax}"${isVal ? ' dataField="1"' : ""} compact="0" outline="0"${sel ? ' multipleItemSelectionAllowed="1"' : ""} showAll="0"${sub ? "" : ' defaultSubtotal="0"'}${sortOf(i)}><items count="${list.length + (sub ? 1 : 0)}">${its}${sub ? '<item t="default"/>' : ""}</items></pivotField>`
     })
+    for (const c of calcs) pivotFields.push(`<pivotField dataField="1" compact="0" outline="0" dragToRow="0" dragToCol="0" dragToPage="0" showAll="0" defaultSubtotal="0"/>`)
     const n = ++out.pivots
     const cacheId = out.pivots
     const [r1, c1, r2, c2] = p.out
-    const colsWithValues = valsF.length > 1 ? [...colsF, -2] : colsF
+    const colsWithValues = allVals.length > 1 ? [...colsF, -2] : colsF
+    // Durar draws every pivot with a light header in the style's accent and a bold total row; Excel's
+    // PivotStyleLight16 to 21 look the same for accents 1 to 6 (medium-1 is accent 1, as for tables)
     const style = /^(light|medium|dark)-(\d+)$/.exec(p.opts?.style || "medium-2")
-    const styleName = style ? "PivotStyle" + style[1][0].toUpperCase() + style[1].slice(1) + style[2] : "PivotStyleMedium2"
+    const styleName = "PivotStyleLight" + (16 + (style ? (+style[2] - 1) % 6 : 1))
+    const SHOW_AS = { pctTotal: "percentOfTotal", pctRow: "percentOfRow", pctCol: "percentOfCol" }
+    const labels = []
+    const dataField = (v, k) => {
+      const nf = out.nfOf ? out.nfOf(pivotValueFormat(p, s, k, nV, v)) : 0
+      let label = v.name || (v.agg === "calc" ? v.f : (AGGS()[v.agg] || "Sum") + " of " + v.f)
+      // Excel refuses a value label equal to a field name ("Value" for the calculated field Value)
+      // and drops that value; a trailing space, as Excel users do, keeps the same visible label
+      // (and two values can't share a label either)
+      while ([...head, ...calcs.map((c) => c.name), ...labels].some((x) => x.toLowerCase() === label.toLowerCase())) label += " "
+      labels.push(label)
+      return `<dataField name="${xesc(label)}" fld="${v.fld}" subtotal="${v.agg === "calc" ? "sum" : PIVOT_AGG[v.agg] || "sum"}"${SHOW_AS[v.show] ? ` showDataAs="${SHOW_AS[v.show]}"` : ""} baseField="0" baseItem="0"${nf ? ` numFmtId="${nf}"` : ""}/>`
+    }
     const def =
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<pivotTableDefinition xmlns="${XML_NS}" name="${xesc(p.name || "PivotTable" + n)}" cacheId="${cacheId}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values" updatedVersion="6" minRefreshableVersion="3" createdVersion="6" useAutoFormatting="1" itemPrintTitles="1" indent="0" outline="1" outlineData="1" multipleFieldFilters="0"${p.opts?.grandRows === false ? ' rowGrandTotals="0"' : ""}${p.opts?.grandCols === false ? ' colGrandTotals="0"' : ""}>` +
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<pivotTableDefinition xmlns="${XML_NS}" name="${xesc(p.name || "PivotTable" + n)}" cacheId="${cacheId}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values" updatedVersion="6" minRefreshableVersion="3" createdVersion="6" useAutoFormatting="1" itemPrintTitles="1" indent="0" compact="0" compactData="0" outline="1" outlineData="1" gridDropZones="0" multipleFieldFilters="0"${p.opts?.grandRows === false ? ' rowGrandTotals="0"' : ""}${p.opts?.grandCols === false ? ' colGrandTotals="0"' : ""}>` +
       `<location ref="${rectAddr(r1, c1, r2, c2)}" firstHeaderRow="1" firstDataRow="${Math.max(1, (p.colsHeaderRows || 1))}" firstDataCol="${Math.max(1, rowsF.length)}"${pageF.length ? ` rowPageCount="${pageF.length}" colPageCount="1"` : ""}/>` +
-      `<pivotFields count="${head.length}">${pivotFields.join("")}</pivotFields>` +
+      `<pivotFields count="${pivotFields.length}">${pivotFields.join("")}</pivotFields>` +
       (rowsF.length ? `<rowFields count="${rowsF.length}">${rowsF.map((i) => `<field x="${i}"/>`).join("")}</rowFields>` : "") +
       (colsWithValues.length ? `<colFields count="${colsWithValues.length}">${colsWithValues.map((i) => `<field x="${i}"/>`).join("")}</colFields>` : "") +
       (pageF.length ? `<pageFields count="${pageF.length}">${pageF.map((i) => `<pageField fld="${i}" hier="-1"/>`).join("")}</pageFields>` : "") +
-      (valsF.length ? `<dataFields count="${valsF.length}">${valsF.map((v) => `<dataField name="${xesc(v.name || (AGGS()[v.agg] || "Sum") + " of " + v.f)}" fld="${fi(v.f)}" subtotal="${PIVOT_AGG[v.agg] || "sum"}" baseField="0" baseItem="0"/>`).join("")}</dataFields>` : "") +
+      (allVals.length ? `<dataFields count="${allVals.length}">${allVals.map(dataField).join("")}</dataFields>` : "") +
       `<pivotTableStyleInfo name="${styleName}" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/></pivotTableDefinition>`
     const source = info.table ? `<worksheetSource name="${xesc(info.table)}"/>` : `<worksheetSource ref="${info.ref}" sheet="${xesc(info.sheet)}"/>`
-    const cache = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<pivotCacheDefinition xmlns="${XML_NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1" refreshOnLoad="1" refreshedBy="Durar Sheets" refreshedDate="${Math.floor(Date.now() / 86400000) + 25569}" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="0"><cacheSource type="worksheet">${source}</cacheSource><cacheFields count="${head.length}">${cacheFields.join("")}</cacheFields></pivotCacheDefinition>`
+    const cache = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<pivotCacheDefinition xmlns="${XML_NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1" refreshOnLoad="1" refreshedBy="Durar Sheets" refreshedDate="${Math.floor(Date.now() / 86400000) + 25569}" createdVersion="6" refreshedVersion="6" minRefreshableVersion="3" recordCount="0"><cacheSource type="worksheet">${source}</cacheSource><cacheFields count="${cacheFields.length}">${cacheFields.join("")}</cacheFields></pivotCacheDefinition>`
     const records = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<pivotCacheRecords xmlns="${XML_NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" count="0"/>`
     const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
     out.files.push(
@@ -22840,7 +22907,7 @@ addEventListener("message", (e) => {
       name: def.getAttribute("name") || "PivotTable",
       rows: fieldsOf("rowFields").map((i) => ({ f: names[i] })),
       cols: fieldsOf("colFields").map((i) => ({ f: names[i] })),
-      vals: all(kid(def, "dataFields"), "dataField").map((d) => ({ f: names[+d.getAttribute("fld")], agg: PIVOT_AGG_IN[d.getAttribute("subtotal") || "sum"] || "sum", name: d.getAttribute("name") || undefined })),
+      vals: all(kid(def, "dataFields"), "dataField").map((d) => ({ f: names[+d.getAttribute("fld")], agg: PIVOT_AGG_IN[d.getAttribute("subtotal") || "sum"] || "sum", name: d.getAttribute("name")?.trim() || undefined })),
       filters,
       calc: [],
       opts: { grandRows: def.getAttribute("rowGrandTotals") !== "0", grandCols: def.getAttribute("colGrandTotals") !== "0", style: "medium-2" },
@@ -25305,7 +25372,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
       this.inflight = { ops, inv: batch.flatMap((e) => e.inv), batch }
       this.setState("saving")
       try {
-        const payload = { name: doc.name, base: this.base, session: SESSION, ops, summary: summarize(ops), presence: presenceInfo() }
+        const payload = { name: doc.name, base: this.base, session: SESSION, ops, summary: summarize(ops), presence: presenceInfo(), ...(doc.viewKey ? { key: doc.viewKey } : {}) }
         const wantSnap = force || this.base + 1 - this.snapRev >= 40 || this.sinceSnapBytes > 300000
         if (wantSnap) payload.snapshot = await encodeSnapshot(wb.toJSON())
         if (wantSnap && Date.now() - this.lastVersionAt > 30 * 60000) payload.version = "auto"
@@ -25411,7 +25478,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
       if (!doc || doc.local || destroyed || this.inflight || this.pulling) return
       this.pulling = true
       try {
-        const res = await api("pull", { name: doc.name, since: this.base, session: SESSION, presence: presenceInfo() })
+        const res = await api("pull", { name: doc.name, since: this.base, session: SESSION, presence: presenceInfo(), ...(doc.viewKey ? { key: doc.viewKey } : {}) })
         if (res.reload) return this.reloadKeeping()
         if (res.changes?.length) await this.applyRemote(res.changes, res.revision)
         if (res.title && res.title !== doc.title) {
@@ -25433,6 +25500,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
         else if (e.status === 404 || e.status === 403) {
           toast(t("This workbook was deleted or is no longer shared with you.", "تم حذف هذا المصنف أو لم يعد مشتركًا معك."), { error: true })
           doc.canWrite = false
+          if (doc.viewKey) forgetLinkKey(doc.name)
         }
       } finally {
         this.pulling = false
@@ -25553,12 +25621,12 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
     if (!ui.saveState) return
     const st = !doc ? "" : doc.canWrite === false ? "readonly" : sync.state
     const labels = {
-      saved: [icon("cloud"), t("Saved to ERPNext", "محفوظ في ERPNext")],
+      saved: [icon("cloud"), doc?.viaLink === "edit" ? t("Saved · editing via link", "محفوظ · تحرير بالرابط") : t("Saved to ERPNext", "محفوظ في ERPNext")],
       saving: [icon("refresh", "spin"), t("Saving…", "جارٍ الحفظ…")],
       offline: [icon("offline"), t("Offline · saved on this device", "غير متصل · محفوظ على هذا الجهاز")],
       error: [icon("alert"), t("Couldn't save · retrying", "تعذر الحفظ · إعادة المحاولة")],
       local: [icon("save"), t("Saved on this device", "محفوظ على هذا الجهاز")],
-      readonly: [icon("eye"), t("View only", "عرض فقط")],
+      readonly: [icon("eye"), doc?.viaLink ? t("View only · opened by link", "عرض فقط · فُتح بالرابط") : t("View only", "عرض فقط")],
     }
     const [ic, label] = labels[st] || ["", ""]
     ui.saveState.innerHTML = ic + `<span>${esc(label)}</span>`
@@ -25626,7 +25694,8 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
   cacheServerDoc.flush = () => cacheDue && cacheLater.flush()
   async function cacheServerDocNow() {
     cacheDue = false
-    if (!doc || doc.local) return
+    // a workbook opened through a link is never kept offline: Off or Regenerate must end access
+    if (!doc || doc.local || doc.viaLink) return
     try {
       await idb.put("files", KEY("srv:" + doc.name), { meta: { name: doc.name, title: doc.title, folder: doc.folder, modified: Date.now() }, snapshot: wb.toJSON(), rev: sync.base })
     } catch {
@@ -25669,7 +25738,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
     sel = view().sel
     wb.calc.rebuild(true)
     ui.title.value = doc.title
-    ui.title.readOnly = doc.canWrite === false || doc.local === undefined
+    ui.title.readOnly = doc.canWrite === false || doc.local === undefined || !!doc.viaLink
     ui.root.classList.toggle("readonly", doc.canWrite === false)
     ui.empty.hidden = true
     closeBackstage()
@@ -25693,14 +25762,14 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
   /* An "open" request sent early (at boot, while "ping" is in flight) and used by openDoc. */
   let prefetch = null
   function prefetchOpen(name) {
-    const p = api("open", { name })
+    const p = api("open", { name, key: linkKeyFor(name) })
     p.catch(() => {})
     prefetch = { name, p }
   }
   function openRequest(name) {
     const hit = prefetch?.name === name ? prefetch.p : null
     prefetch = null
-    return hit || api("open", { name })
+    return hit || api("open", { name, key: linkKeyFor(name) })
   }
   async function openDoc(name, opts = {}) {
     showLoading(t("Opening…", "جارٍ الفتح…"))
@@ -25724,7 +25793,9 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
       const needsValues = replay.some((ch) => ch.ops.some((op) => op.t === "sort" || op.t === "dedupe"))
       const wb2 = Workbook.fromJSON(json, { calc: needsValues })
       for (const ch of replay) applyOps(wb2, ch.ops)
-      loadWorkbook(wb2, { name, title: res.title, folder: res.folder || "", owner: res.owner, revision: res.revision, canWrite: !!res.can_write, canShare: !!res.can_share, local: false, template: !!res.is_template, created: res.creation, modified: res.modified })
+      loadWorkbook(wb2, { name, title: res.title, folder: res.folder || "", owner: res.owner, revision: res.revision, canWrite: !!res.can_write, canShare: !!res.can_share, local: false, template: !!res.is_template, created: res.creation, modified: res.modified, viaLink: res.via_link || "", viewKey: res.via_link ? linkKeyFor(name) : "" })
+      if (res.via_link === "edit") toast(t("Opened by link: you can edit this workbook.", "فُتح بالرابط: يمكنك تحرير هذا المصنف."))
+      else if (res.via_link) toast(t("Opened by link: you can view this workbook but not change it.", "فُتح بالرابط: يمكنك عرض هذا المصنف دون تعديله."))
       sync.base = upTo
       sync.snapRev = res.snapshot_rev || 0
       sync.lastVersionAt = res.last_version ? Date.parse(res.last_version.replace(" ", "T")) || 0 : 0
@@ -25768,6 +25839,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
           return
         }
       }
+      if (e.status === 403 || e.status === 404) forgetLinkKey(name)
       alertBox(t("The workbook couldn't be opened: ", "تعذر فتح المصنف: ") + e.message)
       if (!doc) openBackstage()
     } finally {
@@ -25814,6 +25886,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
     return createDoc(name, json)
   }
   async function renameDoc(title) {
+    if (doc?.viaLink) return (ui.title.value = doc.title)
     title = String(title || "").trim().slice(0, 140)
     if (!doc || !title || title === doc.title) return (ui.title.value = doc?.title || "")
     doc.title = title
@@ -25827,6 +25900,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
     }
   }
   async function saveAsDialog() {
+    if (linkHolderOnly()) return
     const title = input(doc ? doc.title + " " + t("(copy)", "(نسخة)") : t("Book1", "مصنف1"), { autofocus: true })
     const folder = input(doc?.folder || "", { list: "ds-folders" })
     const folders = h("datalist#ds-folders", (await listFolders()).map((f) => h("option", { value: f })))
@@ -25865,7 +25939,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
     return [...set].sort()
   }
   function rememberRecent(d) {
-    if (!d) return
+    if (!d || d.viaLink) return
     const list = readPref("recent", []).filter((x) => x.name !== d.name)
     list.unshift({ name: d.name, title: d.title, at: Date.now(), local: !!d.local })
     writePref("recent", list.slice(0, 20))
@@ -25876,13 +25950,66 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
       const h0 = new URLSearchParams(url.hash.slice(1))
       if (name) h0.set("durar-sheet", name)
       else h0.delete("durar-sheet")
+      // the link key is kept in memory (doc.viewKey) and never left in the address bar
+      h0.delete("key")
       const next = h0.toString()
       if (url.hash.slice(1) !== next) history.replaceState(history.state, "", url.pathname + url.search + (next ? "#" + next : ""))
     } catch {
       /* not critical */
     }
   }
-  const docLink = (name) => location.origin + location.pathname + location.search + "#durar-sheet=" + encodeURIComponent(name)
+  /* The copied link: this page's own address (the workspace must be public for others to open it)
+     plus the fragment. The fragment never reaches the server or its logs. */
+  const docLink = (name, key) => {
+    const path = /^\/app(\/|$)/.test(location.pathname) ? location.pathname : "/app/durar-sheets"
+    return location.origin + path + "#durar-sheet=" + encodeURIComponent(name) + (key ? "&key=" + encodeURIComponent(key) : "")
+  }
+  /* Link keys: read once from the address fragment (#durar-sheet=NAME&key=KEY), which is stripped
+     at once, and kept in memory and in this tab's sessionStorage so a reload or a re-open still works. */
+  const LINK_KEYS = new Map()
+  const linkStoreKey = (name) => "durar-sheet-link:" + name
+  function captureLinkKey() {
+    try {
+      const h0 = new URLSearchParams(location.hash.slice(1))
+      const name = h0.get("durar-sheet")
+      const key = h0.get("key")
+      if (name && key) {
+        LINK_KEYS.set(name, key)
+        try {
+          sessionStorage.setItem(linkStoreKey(name), key)
+        } catch {
+          /* memory only */
+        }
+      }
+      if (h0.has("key")) {
+        h0.delete("key")
+        const next = h0.toString()
+        const url = new URL(location.href)
+        history.replaceState(history.state, "", url.pathname + url.search + (next ? "#" + next : ""))
+      }
+    } catch {
+      /* not critical */
+    }
+  }
+  function linkKeyFor(name) {
+    if (!name) return ""
+    if (LINK_KEYS.has(name)) return LINK_KEYS.get(name)
+    try {
+      const key = sessionStorage.getItem(linkStoreKey(name)) || ""
+      if (key) LINK_KEYS.set(name, key)
+      return key
+    } catch {
+      return ""
+    }
+  }
+  function forgetLinkKey(name) {
+    LINK_KEYS.delete(name)
+    try {
+      sessionStorage.removeItem(linkStoreKey(name))
+    } catch {
+      /* none */
+    }
+  }
 
   /* ---------- sharing ---------- */
   async function searchUsers(txt) {
@@ -25897,18 +26024,58 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
   }
   async function shareDialog() {
     if (!doc) return
+    if (doc.viaLink) return linkHolderOnly()
     if (doc.local) return alertBox(t("This workbook is saved on this device only. Save a copy to ERPNext (File > Save a copy) to share it.", "هذا المصنف محفوظ على هذا الجهاز فقط. احفظ نسخة في ERPNext (ملف > حفظ نسخة) لمشاركته."))
     const list = h("div.ds-sharelist")
     const link = input(docLink(doc.name), { readOnly: true })
     const copy = h("button.ds-btn", { type: "button" }, t("Copy link", "نسخ الرابط"))
+    let linkOn = false
     copy.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(link.value)
-        toast(t("Link copied. People need access to open it.", "تم نسخ الرابط. يحتاج الأشخاص إلى صلاحية لفتحه."))
+        toast(linkOn ? t("Link copied. Anyone signed in to ERPNext with the link can open this workbook, even without the Durar Sheets User role.", "تم نسخ الرابط. يمكن لأي مستخدم مسجل في ERPNext لديه الرابط فتح هذا المصنف حتى بدون دور Durar Sheets User.") : t("Link copied. People need access to open it.", "تم نسخ الرابط. يحتاج الأشخاص إلى صلاحية لفتحه."))
       } catch {
         link.select()
       }
     })
+    /* "Link access": Off, "can view" (read-only) or "can edit" (change cells only) for anyone signed in to ERPNext with the link. */
+    const linkBox = h("div.ds-linkbox")
+    const drawLink = async () => {
+      if (!doc.canShare) return
+      let st
+      try {
+        st = await api("link_get", { name: doc.name })
+      } catch (e) {
+        linkBox.innerHTML = `<p class="ds-note err">${esc(e.message)}</p>`
+        return
+      }
+      linkOn = st.access !== "off"
+      link.value = docLink(doc.name, linkOn ? st.key : "")
+      const mode = select([["off", t("Off: only people it is shared with", "متوقف: فقط من تمت مشاركته معهم")], ["view", t("Anyone at the company with the link can view", "أي شخص في الشركة لديه الرابط يمكنه العرض")], ["edit", t("Anyone at the company with the link can edit", "أي شخص في الشركة لديه الرابط يمكنه التحرير")]], st.access)
+      mode.dataset.role = "link-access"
+      mode.addEventListener("change", async () => {
+        try {
+          await api("link_set", { name: doc.name, access: mode.value })
+        } catch (e) {
+          toast(e.message, { error: true })
+        }
+        drawLink()
+      })
+      const regen = h("button.ds-btn", { type: "button", hidden: !linkOn }, t("Regenerate link", "إنشاء رابط جديد"))
+      regen.dataset.role = "link-regen"
+      regen.addEventListener("click", async () => {
+        if (!(await confirmBox(t("Create a new link? The old link will stop working.", "إنشاء رابط جديد؟ سيتوقف الرابط القديم عن العمل.")))) return
+        try {
+          await api("link_set", { name: doc.name, access: st.access, regen: 1 })
+          toast(t("New link created. The old one no longer works.", "تم إنشاء رابط جديد. الرابط القديم لم يعد يعمل."))
+        } catch (e) {
+          toast(e.message, { error: true })
+        }
+        drawLink()
+      })
+      linkBox.innerHTML = ""
+      linkBox.append(h("div.ds-row", h("span", t("Link access", "الوصول بالرابط")), mode, regen), h("p.ds-note", linkOn ? (st.access === "edit" ? t("They can edit cells. They can not rename, delete or share. People must be signed in to ERPNext; they do not need the Durar Sheets User role.", "يمكنهم تعديل الخلايا دون إعادة التسمية أو الحذف أو المشاركة. يجب أن يكونوا مسجلين في ERPNext ولا يحتاجون إلى دور Durar Sheets User.") : t("Read-only. People must be signed in to ERPNext; they do not need the Durar Sheets User role.", "للقراءة فقط. يجب أن يكون الأشخاص مسجلين في ERPNext ولا يحتاجون إلى دور Durar Sheets User.")) : t("Turn on to share by link without adding people one by one.", "فعّل الخيار للمشاركة بالرابط دون إضافة الأشخاص واحدًا واحدًا.")))
+    }
     const draw = async () => {
       list.innerHTML = `<p class="ds-note">${t("Loading…", "جارٍ التحميل…")}</p>`
       let shares = []
@@ -25984,13 +26151,15 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
         toast(e.message, { error: true })
       }
     })
-    dialog({ title: t("Share", "مشاركة") + " · " + doc.title, body: h("div", doc.canShare ? h("div.ds-shareadd", h("div.ds-row", who, level, add), sugg) : h("p.ds-note", t("Only people with share permission can add others.", "يمكن فقط لمن لديهم صلاحية المشاركة إضافة آخرين.")), list, h("div.ds-row", link, copy)), buttons: [{ label: t("Done", "تم"), primary: true }] })
+    dialog({ title: t("Share", "مشاركة") + " · " + doc.title, body: h("div", doc.canShare ? h("div.ds-shareadd", h("div.ds-row", who, level, add), sugg) : h("p.ds-note", t("Only people with share permission can add others.", "يمكن فقط لمن لديهم صلاحية المشاركة إضافة آخرين.")), list, linkBox, h("div.ds-row", link, copy)), buttons: [{ label: t("Done", "تم"), primary: true }] })
     draw()
+    drawLink()
   }
 
   /* ---------- versions and activity ---------- */
+  const linkHolderOnly = () => (doc?.viaLink ? (toast(t("Not available when a workbook is opened by link.", "غير متاح عندما يُفتح المصنف بالرابط."), { error: true }), true) : false)
   function openVersions() {
-    if (!doc) return
+    if (!doc || linkHolderOnly()) return
     if (doc.local) return alertBox(t("Version history is kept for workbooks saved in ERPNext.", "يُحفظ سجل الإصدارات للمصنفات المحفوظة في ERPNext."))
     openPanel("versions", t("Version history", "سجل الإصدارات"), async (body, panel) => {
       const draw = async () => {
@@ -26041,6 +26210,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
     })
   }
   function openActivity() {
+    if (linkHolderOnly()) return
     if (!doc || doc.local) return alertBox(t("Activity is recorded for workbooks saved in ERPNext.", "يُسجل النشاط للمصنفات المحفوظة في ERPNext."))
     openPanel("activity", t("Activity", "النشاط"), async (body) => {
       body.innerHTML = `<p class="ds-note">${t("Loading…", "جارٍ التحميل…")}</p>`
@@ -26077,8 +26247,8 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
       ["new", t("New", "جديد"), "plus"],
       ["open", t("Open", "فتح"), "folder"],
       doc && ["info", t("Info", "معلومات"), "info"],
-      doc && ["saveas", t("Save a copy", "حفظ نسخة"), "duplicate"],
-      doc && ["share", t("Share", "مشاركة"), "share"],
+      doc && !doc.viaLink && ["saveas", t("Save a copy", "حفظ نسخة"), "duplicate"],
+      doc && !doc.viaLink && ["share", t("Share", "مشاركة"), "share"],
       doc && ["export", t("Export", "تصدير"), "download"],
       doc && ["print", t("Print", "طباعة"), "print"],
       ["import", t("Import", "استيراد"), "upload"],
@@ -26945,8 +27115,12 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
       if (doc?.local) sync.saveLocal.flush?.()
     })
     on(window, "hashchange", () => {
-      const name = new URLSearchParams(location.hash.slice(1)).get("durar-sheet")
-      if (name && name !== doc?.name) openDoc(name)
+      const h0 = new URLSearchParams(location.hash.slice(1))
+      const name = h0.get("durar-sheet")
+      const pasted = h0.get("key") || ""
+      captureLinkKey()
+      // a pasted link with a different key for the open workbook reopens it, so saves use the new key
+      if (name && (name !== doc?.name || (pasted && pasted !== (doc?.viewKey || "")))) openDoc(name)
     })
     on(document, "fullscreenchange", () => {
       if (!document.fullscreenElement) ui.root.classList.remove("ds-full")
@@ -27085,6 +27259,7 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
     renderQat()
     renderSaveState()
     showLoading(t("Loading Durar Sheets…", "جارٍ تحميل جداول درر…"))
+    captureLinkKey() // takes the link key out of the address bar before anything else runs
     // the workbook that will most likely open: request it now instead of after "ping" answers
     const fromHash = new URLSearchParams(location.hash.slice(1)).get("durar-sheet")
     const recent = readPref("recent", [])
@@ -27114,3 +27289,28 @@ $rt.run(() => p_${proc.name.toLowerCase()}())`
     host.append(Object.assign(document.createElement("p"), { textContent: "Durar Sheets could not start: " + (e.message || e) }))
   })
 })()
+
+/* ERP's sticky top bar and page title bar stay above anything this block draws (the Workspace editor is its own layer,
+   z-index 1), so dialogs and drawers start below them: --erp-top on the block holds their bottom edge (0 outside ERP). */
+;(function (r) {
+  var el = r && r.host, raf = 0;
+  if (!el || !el.style) { return; }
+  function sync() {
+    raf = 0;
+    if (!el.isConnected) { window.removeEventListener('scroll', q, true); window.removeEventListener('resize', q); r.removeEventListener('click', sync, true); return; }
+    var top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(function (s) {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) { top = b.bottom; }
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    el.style.setProperty('--erp-top', Math.round(top) + 'px');
+  }
+  function q() { if (!raf) { raf = requestAnimationFrame(sync); } }
+  /* measured again on every click inside the block (ERP may draw its title bar after this script runs) */
+  sync(); window.addEventListener('scroll', q, true); window.addEventListener('resize', q); r.addEventListener('click', sync, true);
+})(typeof root_element !== 'undefined' ? root_element : null);

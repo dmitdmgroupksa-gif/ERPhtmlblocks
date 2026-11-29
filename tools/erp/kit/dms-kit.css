@@ -403,11 +403,15 @@ button.dms-split-row:hover .dms-split-l bdi { text-decoration: underline; color:
 .dms-td-n .dms-sm, td .dms-sm { display: block; }
 .dms-pop-note-p { padding: 8px 12px 10px; margin: 0; border-top: 1px solid var(--dms-line); flex-basis: 100%; }
 .dms-pop-period { flex-wrap: wrap; }
+/* presets and calendar side by side (the wrap above is only for the note row); without a set width the popover
+   shrinks to its button and the calendar drops below the presets, off the bottom of the screen */
+.dms-pop-period.dms-has-cal { width: 534px; max-width: calc(100vw - 24px); }
 .dms-toast { position: fixed; inset-inline-end: 16px; bottom: 16px; z-index: 1100; max-width: min(360px, calc(100vw - 32px)); padding: 10px 14px; border-radius: var(--dms-r); background: var(--dms-ink); color: var(--dms-card); font-size: 13px; box-shadow: var(--dms-pop-shadow); animation: dms-pop .16s var(--dms-ease); }
 .dms-toast-err { background: var(--dms-bad); color: #fff; }
 .dms-dhead .dms-sm { margin-top: 2px; }
 @container dms (max-width: 640px) {
   .dms-pop-period { flex-wrap: nowrap; }
+  .dms-pop-period.dms-has-cal { width: auto; max-width: none; }
   .dms-split-row { grid-template-columns: minmax(80px, 40%) minmax(30px, 1fr) minmax(44px, max-content); }
   .dms-bchips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -10px; padding-inline: 10px; }
   .dms-bchips::-webkit-scrollbar { display: none; }

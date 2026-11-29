@@ -845,6 +845,36 @@
 
   /* ───────── Render (focus is kept across repaints through data-fk) ───────── */
   let lastTab = null;
+  /* ERP's sticky top bar and page title bar stay above anything this block draws (the Workspace editor is its own layer,
+     z-index 1), so the drawer and dialogs start below them: --erp-top on the block holds their bottom edge (0 outside ERP). */
+  function erpTop() {
+    let top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(s => {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        document.querySelectorAll(s).forEach(e => {
+          const ps = getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') return;
+          const b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) top = b.bottom;
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    return Math.round(top);
+  }
+  function syncErpTop() { const top = erpTop(); host.style.setProperty('--erp-top', top + 'px'); return top; }
+  /* An open popover (period / filters): cap it to the visible height, scroll the page just enough to show it, keep it inside
+     the left/right edges. */
+  function fitPop() {
+    const p = host.querySelector('.cc-pop'); if (!p) return;
+    p.style.maxHeight = ''; p.style.translate = '';
+    const vw = document.documentElement.clientWidth || window.innerWidth, vh = Math.min(window.innerHeight, (window.visualViewport && window.visualViewport.height) || window.innerHeight), nav = syncErpTop();
+    p.style.maxHeight = Math.max(200, vh - nav - 16) + 'px'; p.style.overflowY = 'auto';
+    let r = p.getBoundingClientRect();
+    if (r.bottom > vh - 8) { const by = Math.min(r.bottom - vh + 8, r.top - nav - 48); if (by > 0) { try { window.scrollBy(0, by); } catch (e) { /* ignore */ } r = p.getBoundingClientRect(); } }
+    if (r.bottom > vh - 8) p.style.maxHeight = Math.max(160, vh - 8 - r.top) + 'px';
+    r = p.getBoundingClientRect();
+    const dx = r.left < 8 ? 8 - r.left : (r.right > vw - 8 ? Math.max(8 - r.left, vw - 8 - r.right) : 0);
+    if (dx) p.style.translate = Math.round(dx) + 'px 0';
+  }
   function render() {
     if (disposed) return;
     ROWS.clear();
@@ -866,6 +896,7 @@
     const layer = S.tab === 'approvals' ? apDrawer() + apModal() + (AP.toast ? '<div class="ap-toast" role="status">' + esc(AP.toast) + '</div>' : '') : drawer();
     host.innerHTML = '<div class="cc-app">' + toolbar() + chips() + tabs() + '<div class="cc-sheet" role="tabpanel" id="cc-panel" aria-labelledby="cc-tab-' + S.tab + '">' + notes + body + '<p class="cc-footnote">' + foot + '</p></div></div><div class="cc-layer">' + layer + '</div>';
     const dialog = host.querySelector('.ap-modal') || host.querySelector('.cc-drawer');
+    syncErpTop(); if (UI.pop) fitPop();
     if (dialog) {
       host.querySelector('.cc-app').inert = true;
       if (AP.confirm && host.querySelector('.ap-drawer')) host.querySelector('.ap-drawer').inert = true;
@@ -945,6 +976,8 @@
   host.addEventListener('pointerover', intent, { signal: controller.signal });
   host.addEventListener('touchstart', intent, { signal: controller.signal, passive: true });
   host.addEventListener('focusin', intent, { signal: controller.signal });
+  window.addEventListener('resize', () => { syncErpTop(); if (UI.pop) fitPop(); }, { signal: controller.signal });
+  window.addEventListener('scroll', () => { if (host.querySelector('.cc-drawer, .ap-modal')) syncErpTop(); }, { signal: controller.signal, capture: true, passive: true });
   document.addEventListener('pointerdown', ev => { if (!UI.pop) return; if ((ev.composedPath ? ev.composedPath() : []).indexOf(host) < 0) closePop(false); }, { signal: controller.signal });
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Escape') return;

@@ -1404,14 +1404,19 @@
     return phone ? '<a href="tel:' + esc(phone) + '">' + esc(phone) + '</a>' + (digits.length >= 8 ? ' · <a href="https://wa.me/' + digits + '" target="_blank" rel="noopener">' + esc(tr('WhatsApp')) + '</a>' : '') : '';
   }
 
-  // ERPNext's sticky navbar sits above the dashboard; start the drawer below it so its header is never hidden.
+  // ERPNext's sticky top bar and page title bar sit above the dashboard; start the drawer below both so its header is
+  // never hidden. ERP keeps a hidden page head for every page visited: only the visible one counts.
   function navOffset() {
     var off = 0;
     try {
-      var nb = document.querySelector('header.navbar') || document.querySelector('.navbar');
-      if (nb) { var r = nb.getBoundingClientRect(); if (r.height && r.bottom > 0) off = Math.min(Math.ceil(r.bottom), 140); }
+      ['.navbar', '.page-head'].forEach(function (s) {
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var r = e.getBoundingClientRect(); if (r.height && r.width && r.top <= off + 2 && r.bottom > off) { off = Math.ceil(r.bottom); }
+        });
+      });
     } catch (e) { /* ignore */ }
-    return off;
+    return Math.min(off, 220);
   }
 
   function reminderText(name, balance, judgement, expected) {
@@ -1737,7 +1742,7 @@
       if (!e.target.closest('#drp')) { var pop = $('#drPop'); if (pop && !pop.hidden) pop.hidden = true; }
 
       if (e.target.closest('#btnLang')) return toggleLang();
-      if (e.target.closest('#drToggle')) { var p = $('#drPop'); p.hidden = !p.hidden; return; }
+      if (e.target.closest('#drToggle')) { var p = $('#drPop'); p.hidden = !p.hidden; if (!p.hidden) { try { p.scrollIntoView({ block: 'nearest' }); } catch (x) { /* ignore */ } } return; }
       if ((t = e.target.closest('[data-preset]'))) { var rg = presetRange(t.dataset.preset); return setDateRange(rg[0], rg[1], t.dataset.preset); }
       if (e.target.closest('[data-drapply]')) { var f = $('#drFrom').value, to = $('#drTo').value; if (f && to && f > to) { var tmp = f; f = to; to = tmp; } return setDateRange(f, to, (f || to) ? 'custom' : 'all'); }
       if (e.target.closest('#btnReset')) { state.filters = Object.assign({}, DEFAULT_FILTERS); $('#fSearch').value = ''; return applyFilters(); }
@@ -1842,3 +1847,28 @@
   applyLang();
   load();
 })();
+
+/* ERP's sticky top bar and page title bar stay above anything this block draws (the Workspace editor is its own layer,
+   z-index 1), so dialogs and drawers start below them: --erp-top on the block holds their bottom edge (0 outside ERP). */
+;(function (r) {
+  var el = r && r.host, raf = 0;
+  if (!el || !el.style) { return; }
+  function sync() {
+    raf = 0;
+    if (!el.isConnected) { window.removeEventListener('scroll', q, true); window.removeEventListener('resize', q); r.removeEventListener('click', sync, true); return; }
+    var top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(function (s) {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) { top = b.bottom; }
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    el.style.setProperty('--erp-top', Math.round(top) + 'px');
+  }
+  function q() { if (!raf) { raf = requestAnimationFrame(sync); } }
+  /* measured again on every click inside the block (ERP may draw its title bar after this script runs) */
+  sync(); window.addEventListener('scroll', q, true); window.addEventListener('resize', q); r.addEventListener('click', sync, true);
+})(typeof root_element !== 'undefined' ? root_element : null);

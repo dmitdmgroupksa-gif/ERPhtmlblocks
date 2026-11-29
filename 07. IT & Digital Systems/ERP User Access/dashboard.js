@@ -813,3 +813,28 @@
   s(); new MutationObserver(s).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 })();
 /* ==== end DM theme sync v1 ==== */
+
+/* ERP's sticky top bar and page title bar stay above anything this block draws (the Workspace editor is its own layer,
+   z-index 1), so dialogs and drawers start below them: --erp-top on the block holds their bottom edge (0 outside ERP). */
+;(function (r) {
+  var el = r && r.host, raf = 0;
+  if (!el || !el.style) { return; }
+  function sync() {
+    raf = 0;
+    if (!el.isConnected) { window.removeEventListener('scroll', q, true); window.removeEventListener('resize', q); r.removeEventListener('click', sync, true); return; }
+    var top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(function (s) {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) { top = b.bottom; }
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    el.style.setProperty('--erp-top', Math.round(top) + 'px');
+  }
+  function q() { if (!raf) { raf = requestAnimationFrame(sync); } }
+  /* measured again on every click inside the block (ERP may draw its title bar after this script runs) */
+  sync(); window.addEventListener('scroll', q, true); window.addEventListener('resize', q); r.addEventListener('click', sync, true);
+})(typeof root_element !== 'undefined' ? root_element : null);

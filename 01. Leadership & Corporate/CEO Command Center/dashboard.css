@@ -387,7 +387,7 @@
 .cc .cc-layer:empty { display: none; }
 .cc .cc-backdrop { position: fixed; inset: 0; background: rgb(10 18 35 / 40%); z-index: 1040; animation: cc-fade .15s ease; }
 @keyframes cc-fade { from { opacity: 0; } }
-.cc .cc-drawer { position: fixed; top: 0; bottom: 0; inset-inline-end: 0; width: min(540px, 100vw); background: var(--paper); color: var(--ink); z-index: 1041; display: flex; flex-direction: column; box-shadow: var(--pop); animation: cc-slide .2s var(--ease); }
+.cc .cc-drawer { position: fixed; top: var(--erp-top, 0px); bottom: 0; inset-inline-end: 0; width: min(540px, 100vw); background: var(--paper); color: var(--ink); z-index: 1041; display: flex; flex-direction: column; box-shadow: var(--pop); animation: cc-slide .2s var(--ease); }
 .cc.cc-rtl .cc-drawer { animation-name: cc-slide-r; }
 @keyframes cc-slide { from { transform: translateX(24px); opacity: .6; } }
 @keyframes cc-slide-r { from { transform: translateX(-24px); opacity: .6; } }
@@ -406,7 +406,7 @@
 .cc .ap-sub { font-size: 13px; font-weight: 600; margin-top: 4px; }
 .cc .ap-comments li { padding: 8px 0; border-top: 1px solid var(--grid); } .cc .ap-comments p { margin-top: 2px; color: var(--ink-2); }
 .cc .ap-modal-bg { z-index: 1050; }
-.cc .ap-modal { position: fixed; z-index: 1051; inset-inline: 0; top: 10vh; margin: 0 auto; width: min(540px, calc(100vw - 24px)); max-height: 80vh; overflow: auto; display: grid; gap: 12px;
+.cc .ap-modal { position: fixed; z-index: 1051; inset-inline: 0; top: calc(var(--erp-top, 0px) + 4vh); margin: 0 auto; width: min(540px, calc(100vw - 24px)); max-height: calc(100vh - var(--erp-top, 0px) - 8vh); overflow: auto; display: grid; gap: 12px;
   background: var(--paper); color: var(--ink); border-radius: 10px; padding: 18px 20px; box-shadow: var(--pop); animation: cc-pop .16s var(--ease); }
 .cc .ap-modal h3 { font-size: 16px; font-weight: 600; }
 .cc .ap-modal footer { display: flex; justify-content: flex-end; gap: 8px; }

@@ -62,13 +62,17 @@ function source(folder) {
   const dir = path.join(repo, folder);
   return { html: fs.readFileSync(path.join(dir, 'dashboard.html'), 'utf8'), css: fs.readFileSync(path.join(dir, 'dashboard.css'), 'utf8'), js: fs.readFileSync(path.join(dir, 'dashboard.js'), 'utf8') };
 }
+/* ERP Desk around a Workspace block (with a hidden page head left by a page visited before): sticky top bar (60px) and page title bar (75px) above the Workspace editor, which is
+   its own layer (z-index 1), so nothing the block draws can cover them. Popups must start below 135px. */
+const ERP_CHROME = '<style>body{padding:0!important}.navbar{position:sticky;top:0;height:60px;z-index:1020;background:#fff;border-bottom:1px solid #ddd}.page-head{position:sticky;top:60px;height:75px;z-index:1015;background:#f8f8f8}.codex-editor{position:relative;z-index:1;padding:16px}.tail{height:1200px}</style><div class="navbar"></div><div class="page-head" style="display:none"></div><div class="page-head"></div><div class="codex-editor"><div id="host"></div><div class="tail"></div></div>';
+const ERP_TOP = 135;
 async function openPage(browser, SRC, db, opts = {}) {
   const ctx = await browser.newContext({ viewport: opts.viewport || { width: 1440, height: 1000 }, deviceScaleFactor: opts.dpr || 1, reducedMotion: 'reduce', hasTouch: !!opts.touch, isMobile: !!opts.touch, acceptDownloads: true });
   const page = await ctx.newPage(), errors = [], log = [], ctl = { delay: opts.delay || (() => 0), fail: () => false }; let inflight = 0;
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/fonts\.g|Failed to load resource/.test(m.text())) { errors.push(m.text()); } });
   await page.clock.setFixedTime(new Date(TODAY + 'T09:30:00+03:00'));
-  await page.route('http://dms.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;background:#f3f4f6}html[data-theme=dark] body{background:#0b0f14}</style></head><body><div id="host"></div></body></html>' }));
+  await page.route('http://dms.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;background:#f3f4f6}html[data-theme=dark] body{background:#0b0f14}</style></head><body>' + (opts.erp ? ERP_CHROME : '<div id="host"></div>') + '</body></html>' }));
   if (opts.noFonts !== false) { await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' })); }
   for (const [pat, fn] of opts.routes || []) { await page.route(pat, fn); } /* extra fixtures, e.g. map tiles, so tests never reach the network */
   await page.route('**/api/method/**', async route => {
@@ -156,6 +160,18 @@ async function run(cfg) {
     await t.$('[data-act="lang"][data-v="en"]').click(); await t.idle(); await shot(t.page, 'overview-en-dark-1440'); ok('dark theme follows Desk');
     assert.deepEqual(t.errors, []); await t.ctx.close();
 
+    /* popups stay on screen on a short laptop and a phone: period (custom range with calendar), filters, a drill-down */
+    for (const [w, h] of [[1366, 768], [390, 700]]) {
+      t = await open(db, { viewport: { width: w, height: h }, touch: w < 600, erp: true }); await t.idle();
+      const inView = async (sel, what) => { const b = await box(t.$(sel).first()); assert.ok(b && b.x >= -1 && b.y >= ERP_TOP - 1 && b.x + b.width <= w + 1 && b.y + b.height <= h + 1, what + ' on screen at ' + w + 'x' + h + ': ' + JSON.stringify(b) + ' ' + await t.$(sel).first().evaluate(e => { const cs = getComputedStyle(e); return 'maxH=' + cs.maxHeight + ' inline=' + e.style.maxHeight + ' ovf=' + cs.overflowY + ' disp=' + cs.display + ' scrollY=' + window.scrollY; })); };
+      if (await t.$('[data-v="period"]').count()) { await t.$('[data-v="period"]').click(); await t.$('[data-act="preset"][data-v="custom"]').click(); await t.page.waitForTimeout(50); await inView('.dms-pop', 'period + calendar'); await t.page.keyboard.press('Escape'); }
+      if (await t.$('[data-v="filters"]').count()) { await t.$('[data-v="filters"]').click(); await t.$('.dms-pop-filters').waitFor(); await t.page.waitForTimeout(50); await inView('.dms-pop', 'filters'); await t.page.keyboard.press('Escape'); }
+      const kp = t.$('.dms-kpi[data-act="kpi"]:not([data-v^="goto:"]):not([data-v^="go:"]):not([data-v^="lc:"])');
+      if (await kp.count()) { await kp.first().scrollIntoViewIfNeeded(); await kp.first().click(); await t.idle(); if (await t.$('.dms-modal').count()) { await inView('.dms-modal', 'drill-down'); await inView('.dms-x', 'drill-down close button'); await t.page.keyboard.press('Escape'); } }
+      if (w === 1366) { await t.$('[data-v="period"]').count() && (await t.$('[data-v="period"]').click(), await t.$('[data-act="preset"][data-v="custom"]').click(), await shot(t.page, 'popup-period-1366x768', { fullPage: false }), await t.page.keyboard.press('Escape')); }
+      assert.deepEqual(t.errors, []); await t.ctx.close();
+    }
+    ok('popups (period, filters, drill-down) stay on screen and below the ERP header at 1366x768 and 390x700');
     /* responsive sweep */
     for (const w of [3440, 1920, 1440, 1024, 768, 375, 320]) {
       for (const lang of ['en', 'ar']) {

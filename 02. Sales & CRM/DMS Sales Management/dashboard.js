@@ -743,6 +743,7 @@
     var o = HOST.querySelector('.dms-overlay'); if (!o) { return; }
     o.style.top = o.style.left = o.style.width = o.style.height = o.style.right = o.style.bottom = '';
     var r = o.getBoundingClientRect(), vw = document.documentElement.clientWidth || G.innerWidth, vh = G.innerHeight;
+    var top = erpTop(); o.style.paddingTop = top ? (top + 12) + 'px' : '';
     if (Math.abs(r.top) < 1 && Math.abs(r.left) < 1 && Math.abs(r.height - vh) < 2 && Math.abs(r.width - vw) < 2) { return; }
     o.style.right = o.style.bottom = 'auto'; o.style.top = (-r.top) + 'px'; o.style.left = (-r.left) + 'px'; o.style.width = vw + 'px'; o.style.height = vh + 'px';
   }
@@ -886,7 +887,36 @@
     paint($('[data-ref="pendwrap"]'), pendingBtnHTML());
     paint($('[data-ref="tabs"]'), tabsHTML());
   }
-  function renderToolbar() { paint($('[data-ref="tb"]'), toolbarHTML()); paint($('[data-ref="chips"]'), chipsHTML()); renderHeaderState(); }
+  function renderToolbar() { paint($('[data-ref="tb"]'), toolbarHTML()); paint($('[data-ref="chips"]'), chipsHTML()); renderHeaderState(); if (POP) { fitPop(); } }
+  /* Keep an open popover (period / filters) on screen: cap it to the visible height below the ERP top bar, scroll the page
+     just enough to show it, then scroll inside it if the page cannot move further, and keep it inside the left/right edges. */
+  /* Bottom edge of ERP's sticky top bar and page title bar. The Workspace editor is its own layer (z-index 1), so nothing this
+     block draws can cover them: popups and dialogs have to start below this line. 0 outside ERP. */
+  function erpTop() {
+    var top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(function (s) {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = G.getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) { top = b.bottom; }
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    return Math.round(top);
+  }
+  function fitPop() {
+    var p = HOST.querySelector('.dms-pop'); if (!p) { return; }
+    p.style.maxHeight = ''; p.style.translate = '';
+    var vw = document.documentElement.clientWidth || G.innerWidth, vh = Math.min(G.innerHeight, (G.visualViewport && G.visualViewport.height) || G.innerHeight), nav = erpTop();
+    var room = vh - nav - 16; p.style.maxHeight = Math.max(200, room) + 'px'; p.style.overflowY = 'auto';
+    var r = p.getBoundingClientRect();
+    if (r.bottom > vh - 8) { var by = Math.min(r.bottom - vh + 8, r.top - nav - 48); if (by > 0) { try { G.scrollBy(0, by); } catch (e) { /* ignore */ } r = p.getBoundingClientRect(); } }
+    if (r.bottom > vh - 8) { p.style.maxHeight = Math.max(160, vh - 8 - r.top) + 'px'; }
+    r = p.getBoundingClientRect();
+    var dx = r.left < 8 ? 8 - r.left : (r.right > vw - 8 ? Math.max(8 - r.left, vw - 8 - r.right) : 0);
+    if (dx) { p.style.translate = Math.round(dx) + 'px 0'; }
+  }
   function contentHTML() {
     if (!BOOTED) {
       return '<div class="dms-grid dms-kpis dms-ov-kpis" aria-busy="true">' + skel(CFG.kpiCount || 6, 'dms-skel-kpi') + '</div><div class="dms-main2"><div class="dms-skel dms-skel-panel"></div><div class="dms-skel dms-skel-panel"></div></div>' +
@@ -1062,7 +1092,7 @@
       HOST.addEventListener(type, function (ev) { var n = ev.composedPath ? ev.composedPath()[0] : ev.target; if (n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable)) { ev.stopPropagation(); } }, SIG);
     });
     G.addEventListener('scroll', function () { if (OVL) { pinOverlay(); } }, Object.assign({ capture: true, passive: true }, SIG || {}));
-    G.addEventListener('resize', function () { if (OVL) { pinOverlay(); } }, SIG);
+    G.addEventListener('resize', function () { if (OVL) { pinOverlay(); } if (POP) { fitPop(); } }, SIG);
     HOST.addEventListener('pointerover', onOver, SIG);
     HOST.addEventListener('pointerleave', hideTip, SIG);
     HOST.addEventListener('focusin', function (ev) { var n = ev.target.closest && ev.target.closest('[data-tip]'); if (n) { showTip(n); } }, SIG);

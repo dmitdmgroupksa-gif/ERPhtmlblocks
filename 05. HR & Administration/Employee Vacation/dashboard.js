@@ -90,6 +90,11 @@
   }
   /* ---- v2 additions to the v1 dictionary ---- */
   Object.assign(VAR, {
+    'Air tickets from the Air Tickets desk': 'تذاكر الطيران من مكتب تذاكر الطيران', 'Air tickets': 'تذاكر الطيران', 'Waiting for CEO approval': 'بانتظار موافقة الرئيس التنفيذي',
+    'Approved, not booked yet': 'موافق عليها ولم تُحجز بعد', 'Booked': 'محجوزة', 'Ticket drafted': 'تذكرة مسودة', 'Ticket rejected': 'تذكرة مرفوضة', 'Ticket on hold': 'تذكرة معلقة',
+    'Ticket cancelled': 'تذكرة ملغاة', 'Fare total · SAR': 'إجمالي الأجرة · ريال', 'Route': 'المسار', 'Travel dates': 'تواريخ السفر', 'Fare': 'الأجرة', 'Booking ref': 'رقم الحجز',
+    'Vacation': 'الإجازة', 'Air ticket to book': 'تذكرة طيران بانتظار الحجز', 'No air tickets for this selection.': 'لا توجد تذاكر طيران لهذا التحديد.',
+    'Requested': 'المطلوبة', 'To book': 'بانتظار الحجز', 'Not linked to a vacation': 'غير مرتبطة بإجازة',
     'Re-entry not recorded': 'الخروج والعودة غير مسجل', 'Return Unverified': 'العودة غير مؤكدة', 'Needs action': 'يتطلب إجراء', 'All approved annual leave in the period': 'كل الإجازات السنوية المعتمدة في الفترة',
     'Follow-up list': 'قائمة المتابعة', 'Location': 'الموقع', 'Nobody scheduled.': 'لا أحد مجدول.', 'Every employee away has a valid re-entry visa.': 'كل موظف غائب لديه تأشيرة خروج وعودة سارية.',
     'Active vacations': 'الإجازات الحالية', 'Upcoming vacations': 'الإجازات القادمة', 'Recently back vacations': 'العائدون مؤخرًا', 'Today is': 'اليوم هو', 'No records match the filters.': 'لا توجد سجلات مطابقة للمرشحات.',
@@ -106,7 +111,7 @@
       { k: 'dept', en: 'Department', ar: 'القسم', none: ['All departments', 'كل الأقسام'], options: function () { return uq(DATA.map(function (r) { return r.dept; })).map(function (d) { return { v: d, l: dLong(d) }; }); } },
       { k: 'q', en: 'Search', ar: 'بحث', type: 'text', ph: ['Employee name or ID', 'اسم الموظف أو رقمه'] }
     ],
-    sources: ['leave', 'evr', 'emp', 'co'],
+    sources: ['leave', 'evr', 'emp', 'co', 'atk'],
     dtLabels: { 'Employee Vacation Record': ['Vacation record', 'سجل إجازة'], 'Leave Application': ['Leave application', 'طلب إجازة'] },
     title: function () { return L('Vacation, Air Ticket, Refund & Exit Re-entry Tracker'); },
     stamp: function () { return L('HR dashboard') + ' · ' + tr('approved annual leave', 'الإجازات السنوية المعتمدة'); },
@@ -117,6 +122,8 @@
       run('leave', function (chk) { return fetchAll({ doctype: 'Leave Application', fields: ['name', 'employee', 'employee_name', 'company', 'department', 'leave_type', 'from_date', 'to_date', 'total_leave_days', 'status', 'docstatus', 'workflow_state', 'custom_destination', 'custom_reentry_date_as_per_exitentry', 'custom_job_location'], filters: [['leave_type', 'in', LEAVE_TYPES], ['total_leave_days', '>', MIN_DAYS], ['status', '=', 'Approved'], ['docstatus', '=', 1]] }, chk); });
       run('evr', function (chk) { return fetchAll({ doctype: 'Employee Vacation Record', fields: ['name', 'employee', 'leave_application', 'vacation_from', 'vacation_to', 'revised_rejoin_date', 'expected_rejoin_date', 'actual_rejoin_date', 'vacation_status', 'days_overdue', 'ticket_no', 'airline', 'ticket_status', 'refund_claimed', 'refund_received', 'refund_pending', 'refund_status', 'reentry_expiry_date', 'reentry_status', 'reentry_days_left', 'absence_reported', 'action_priority', 'action_comment'], filters: [] }, chk); });
       run('emp', function (chk) { return fetchAll({ doctype: 'Employee', fields: ['name', 'employee_name', 'company', 'department', 'custom_job_location', 'status'], filters: [] }, chk); });
+      /* Air tickets made on the Air Tickets desk are Travel Requests; optional, so a viewer without access still sees the rest */
+      run('atk', function (chk) { return fetchAll({ doctype: 'Travel Request', fields: ['name', 'employee', 'employee_name', 'workflow_state', 'docstatus', 'creation', 'custom_fare_total', 'custom_fare_currency', 'custom_flight_offer', 'custom_flight_source', 'custom_booking_reference', 'custom_rejection_reason'], filters: [['custom_flight_source', 'is', 'set']] }, chk); });
       run('co', function (chk) { return getList({ doctype: 'Company', fields: ['name'], limit_page_length: 0 }, chk); });
     },
     afterLoad: function () { if (['leave', 'evr', 'emp', 'co'].every(function (k) { return D[k] != null || D[k + 'Err']; })) { build(); } },
@@ -125,7 +132,7 @@
     drill: function (id) { return drill(id); },
     onAct: function (a, v) { return onAct(a, v); }
   };
-  var DATA = [], EMP = [], COMPANIES = [], BUILT = false, FTAB = 'All', TTAB = 'Active', CALM = '', CALDAY = '';
+  var DATA = [], EMP = [], ATK = [], COMPANIES = [], BUILT = false, FTAB = 'All', TTAB = 'Active', CALM = '', CALDAY = '';
 
   /* ==== DMS kit v1 · generated from tools/erp/kit/dms-kit.js by build_kit.py — edit the kit, not this copy ==== */
   /* Shared runtime for DM dashboards on the standard (toolbar, period, filters, tabs, tables, drill-downs, charts,
@@ -837,6 +844,7 @@
     var o = HOST.querySelector('.dms-overlay'); if (!o) { return; }
     o.style.top = o.style.left = o.style.width = o.style.height = o.style.right = o.style.bottom = '';
     var r = o.getBoundingClientRect(), vw = document.documentElement.clientWidth || G.innerWidth, vh = G.innerHeight;
+    var top = erpTop(); o.style.paddingTop = top ? (top + 12) + 'px' : '';
     if (Math.abs(r.top) < 1 && Math.abs(r.left) < 1 && Math.abs(r.height - vh) < 2 && Math.abs(r.width - vw) < 2) { return; }
     o.style.right = o.style.bottom = 'auto'; o.style.top = (-r.top) + 'px'; o.style.left = (-r.left) + 'px'; o.style.width = vw + 'px'; o.style.height = vh + 'px';
   }
@@ -980,7 +988,36 @@
     paint($('[data-ref="pendwrap"]'), pendingBtnHTML());
     paint($('[data-ref="tabs"]'), tabsHTML());
   }
-  function renderToolbar() { paint($('[data-ref="tb"]'), toolbarHTML()); paint($('[data-ref="chips"]'), chipsHTML()); renderHeaderState(); }
+  function renderToolbar() { paint($('[data-ref="tb"]'), toolbarHTML()); paint($('[data-ref="chips"]'), chipsHTML()); renderHeaderState(); if (POP) { fitPop(); } }
+  /* Keep an open popover (period / filters) on screen: cap it to the visible height below the ERP top bar, scroll the page
+     just enough to show it, then scroll inside it if the page cannot move further, and keep it inside the left/right edges. */
+  /* Bottom edge of ERP's sticky top bar and page title bar. The Workspace editor is its own layer (z-index 1), so nothing this
+     block draws can cover them: popups and dialogs have to start below this line. 0 outside ERP. */
+  function erpTop() {
+    var top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(function (s) {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = G.getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) { top = b.bottom; }
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    return Math.round(top);
+  }
+  function fitPop() {
+    var p = HOST.querySelector('.dms-pop'); if (!p) { return; }
+    p.style.maxHeight = ''; p.style.translate = '';
+    var vw = document.documentElement.clientWidth || G.innerWidth, vh = Math.min(G.innerHeight, (G.visualViewport && G.visualViewport.height) || G.innerHeight), nav = erpTop();
+    var room = vh - nav - 16; p.style.maxHeight = Math.max(200, room) + 'px'; p.style.overflowY = 'auto';
+    var r = p.getBoundingClientRect();
+    if (r.bottom > vh - 8) { var by = Math.min(r.bottom - vh + 8, r.top - nav - 48); if (by > 0) { try { G.scrollBy(0, by); } catch (e) { /* ignore */ } r = p.getBoundingClientRect(); } }
+    if (r.bottom > vh - 8) { p.style.maxHeight = Math.max(160, vh - 8 - r.top) + 'px'; }
+    r = p.getBoundingClientRect();
+    var dx = r.left < 8 ? 8 - r.left : (r.right > vw - 8 ? Math.max(8 - r.left, vw - 8 - r.right) : 0);
+    if (dx) { p.style.translate = Math.round(dx) + 'px 0'; }
+  }
   function contentHTML() {
     if (!BOOTED) {
       return '<div class="dms-grid dms-kpis dms-ov-kpis" aria-busy="true">' + skel(CFG.kpiCount || 6, 'dms-skel-kpi') + '</div><div class="dms-main2"><div class="dms-skel dms-skel-panel"></div><div class="dms-skel dms-skel-panel"></div></div>' +
@@ -1156,7 +1193,7 @@
       HOST.addEventListener(type, function (ev) { var n = ev.composedPath ? ev.composedPath()[0] : ev.target; if (n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable)) { ev.stopPropagation(); } }, SIG);
     });
     G.addEventListener('scroll', function () { if (OVL) { pinOverlay(); } }, Object.assign({ capture: true, passive: true }, SIG || {}));
-    G.addEventListener('resize', function () { if (OVL) { pinOverlay(); } }, SIG);
+    G.addEventListener('resize', function () { if (OVL) { pinOverlay(); } if (POP) { fitPop(); } }, SIG);
     HOST.addEventListener('pointerover', onOver, SIG);
     HOST.addEventListener('pointerleave', hideTip, SIG);
     HOST.addEventListener('focusin', function (ev) { var n = ev.target.closest && ev.target.closest('[data-tip]'); if (n) { showTip(n); } }, SIG);
@@ -1200,7 +1237,61 @@
       else { Object.assign(r, { exp: addDays(l.to_date, 1), rev: null, act: null, over: 0, tk: 'No Ticket Record', tkno: null, air: null, cl: 0, rc: 0, pd: 0, rf: 'Not Applicable', re: null, reexp: null, redays: 0, prio: '', cm: '', abs: 0, st: TODAY < l.from_date ? 'Upcoming' : TODAY <= l.to_date ? 'On Vacation' : 'Return Unverified' }); }
       r.late = (r.act && r.exp) ? Math.max(0, diffDays(r.exp, r.act)) : 0; r.rejoin = r.rev || r.exp; return r;
     });
+    linkAirTickets(empBy);
     COMPANIES = (D.co || []).map(function (c) { return c.name; }).sort(); BUILT = true; if (!CALM) { CALM = TODAY.slice(0, 7); }
+  }
+  /* ---- air tickets from the Air Tickets desk (Travel Request + its CEO approval workflow) ---- */
+  var ATK_PENDING = 'Pending Approval by CEO';
+  var ATK_TK = { 'Draft': 'Ticket drafted', 'Pending Approval by CEO': 'Waiting for CEO approval', 'Approved': 'Approved, not booked yet', 'Rejected': 'Ticket rejected', 'On-Hold': 'Ticket on hold', 'Cancelled': 'Ticket cancelled' };
+  var ATK_RANK = { 'Booked': 6, 'Approved, not booked yet': 5, 'Waiting for CEO approval': 4, 'Ticket on hold': 3, 'Ticket drafted': 2, 'Ticket rejected': 1, 'Ticket cancelled': 0 };
+  function atkRow(t, empBy) {
+    var o = null; try { o = JSON.parse(t.custom_flight_offer || 'null'); } catch (e) { o = null; }
+    var s = (o && o.slices) || [], st = t.docstatus === 2 ? 'Cancelled' : (t.workflow_state || 'Draft'), ref = String(t.custom_booking_reference || '').trim(), e = empBy[t.employee] || {};
+    var booked = st === 'Approved' && !!ref, day = function (x) { return String((x && x.departAt) || '').slice(0, 10); };
+    return { id: t.name, employee: t.employee, name: (t.employee_name || t.employee || '').split(/\s+/).filter(Boolean).join(' '), company: e.company, dept: e.department, loc: e.custom_job_location || 'Unassigned',
+      st: st, booked: booked, ref: ref || null, fare: Number(t.custom_fare_total) || 0, cur: t.custom_fare_currency || 'SAR', from: s[0] ? s[0].origin : '', to: s[0] ? s[0].destination : '',
+      dep: day(s[0]), back: s.length > 1 ? day(s[s.length - 1]) : '', airline: o && o.airline ? o.airline.name || '' : '', created: String(t.creation || '').slice(0, 10), reason: t.custom_rejection_reason || '',
+      tk: booked ? 'Booked' : ATK_TK[st] || st, vac: null };
+  }
+  /* A ticket belongs to the vacation of the same employee whose dates it falls in (leaving up to 10 days early counts).
+     The vacation record's own ticket status wins; the desk fills it in only where the record has none. */
+  function linkAirTickets(empBy) {
+    ATK = (D.atk || []).map(function (t) { return atkRow(t, empBy); });
+    var by = {}; ATK.forEach(function (t) { (by[t.employee] = by[t.employee] || []).push(t); });
+    DATA.forEach(function (r) {
+      var c = (by[r.employee] || []).filter(function (t) { return t.dep && t.dep >= addDays(r.frm, -10) && t.dep <= r.to; }).sort(function (a, b) { return ATK_RANK[b.tk] - ATK_RANK[a.tk]; });
+      if (!c.length) { return; }
+      r.atk = c[0]; c.forEach(function (t) { t.vac = t.vac || r; });
+      if (!r.tk || r.tk === 'No Ticket Record') { r.tk = c[0].tk; r.tkno = r.tkno || c[0].ref; r.air = r.air || c[0].airline || null; }
+    });
+  }
+  function atkOpen(t) { return t.st === ATK_PENDING || t.st === 'Draft' || (t.st === 'Approved' && !t.booked); }
+  function atkRows() {
+    var q = String(F.q || '').trim().toLowerCase();
+    return ATK.filter(function (t) { return (!F.company || t.company === F.company) && (!F.loc || t.loc === F.loc) && (!F.dept || t.dept === F.dept) && (!q || (t.name + ' ' + t.employee + ' ' + t.id).toLowerCase().indexOf(q) >= 0) &&
+      ((t.dep && t.dep >= PERIOD[0] && t.dep <= PERIOD[1]) || (t.created >= PERIOD[0] && t.created <= PERIOD[1]) || atkOpen(t)); });
+  }
+  function atkTone(t) { return t.booked || t.st === 'Approved' ? 'ok' : t.st === ATK_PENDING || t.st === 'On-Hold' ? 'warn' : t.st === 'Rejected' || t.st === 'Cancelled' ? 'bad' : 'n'; }
+  function atkKpis(ts) {
+    var live = ts.filter(function (t) { return t.st !== 'Rejected' && t.st !== 'Cancelled'; }), c = function (f) { return ts.filter(f).length; };
+    return kpis([kpi({ label: L('Requested'), val: num(ts.length) }), kpi({ label: L('Waiting for CEO approval'), dot: c(function (t) { return t.st === ATK_PENDING; }) ? '#d97a1e' : null, val: num(c(function (t) { return t.st === ATK_PENDING; })) }),
+      kpi({ label: L('To book'), dot: c(function (t) { return t.st === 'Approved' && !t.booked; }) ? 'var(--dms-royal)' : null, val: num(c(function (t) { return t.st === 'Approved' && !t.booked; })) }),
+      kpi({ label: L('Booked'), dot: 'var(--dms-ok)', val: num(c(function (t) { return t.booked; })) }),
+      kpi({ label: L('Fare total · SAR'), val: sar(live.filter(function (t) { return t.cur === 'SAR'; }).reduce(function (a, t) { return a + t.fare; }, 0)) })]);
+  }
+  function atkTable(id, ts, ps) {
+    return regTable({ id: id, rows: ts, pageSize: ps || 15, file: 'air_tickets', text: function (t) { return t.name + ' ' + t.employee + ' ' + t.id + ' ' + t.from + ' ' + t.to; }, empty: L('No air tickets for this selection.'), sk: 'dep', dir: 1, cols: [
+      { k: 'n', h: L('Employee'), s: function (t) { return t.name; }, r: function (t) { return docLink('Travel Request', t.id, t.name) + '<div class="dms-sm">' + esc(t.id) + '</div>'; }, c: function (t) { return t.name; } },
+      { k: 'rt', h: L('Route'), s: function (t) { return t.from + t.to; }, r: function (t) { return t.from ? '<b class="dms-num">' + esc(t.from) + ' → ' + esc(t.to) + '</b>' + (t.airline ? '<div class="dms-sm">' + bdi(t.airline) + '</div>' : '') : '–'; }, c: function (t) { return t.from + '-' + t.to; } },
+      { k: 'dep', h: L('Travel dates'), s: function (t) { return t.dep; }, r: function (t) { return esc(fd(t.dep)) + (t.back ? ' – ' + esc(fd(t.back)) : ''); }, c: function (t) { return t.dep + (t.back ? ' / ' + t.back : ''); } },
+      { k: 'st', h: L('Status'), s: function (t) { return ATK_RANK[t.tk]; }, r: function (t) { return stat(atkTone(t), L(t.tk)) + (t.reason ? '<div class="dms-sm">' + bdi(t.reason) + '</div>' : ''); }, c: function (t) { return t.tk; } },
+      { k: 'fare', h: L('Fare'), num: 1, s: function (t) { return t.fare; }, r: function (t) { return '<span class="dms-num">' + sar(t.fare) + ' ' + esc(t.cur) + '</span>'; }, c: function (t) { return t.fare; } },
+      { k: 'ref', h: L('Booking ref'), s: function (t) { return t.ref || ''; }, r: function (t) { return t.ref ? bdi(t.ref) : '–'; }, c: function (t) { return t.ref || ''; } },
+      { k: 'vac', h: L('Vacation'), s: function (t) { return t.vac ? t.vac.frm : ''; }, r: function (t) { return t.vac ? recLink(t.vac, fd(t.vac.frm) + ' → ' + fd(t.vac.to)) : '<span class="dms-sm">' + esc(L('Not linked to a vacation')) + '</span>'; }, c: function (t) { return t.vac ? t.vac.id : ''; } }] });
+  }
+  function atkPanel(id, ts, ps, more) {
+    var body = D.atkErr ? empty(tr('Air tickets could not be loaded for your user (Travel Request).', 'تعذر تحميل تذاكر الطيران لمستخدمك (طلب السفر).')) : atkKpis(ts) + (ts.length ? atkTable(id, ts, ps) : empty(L('No air tickets for this selection.')));
+    return panel(L('Air tickets from the Air Tickets desk'), body, '', more || esc(tr('Requested on the Air Tickets desk and approved by the CEO. Waiting and approved tickets show whatever the period.', 'طُلبت من مكتب تذاكر الطيران ووافق عليها الرئيس التنفيذي. التذاكر المنتظرة والموافق عليها تظهر مهما كانت الفترة.')));
   }
   function rows() { var q = String(F.q || '').trim().toLowerCase(); return DATA.filter(function (r) { return (!F.company || r.company === F.company) && (!F.loc || r.loc === F.loc) && (!F.dept || r.dept === F.dept) && (!q || (r.name + ' ' + r.employee).toLowerCase().indexOf(q) >= 0) && ((r.frm <= PERIOD[1] && r.to >= PERIOD[0]) || r.st === 'Overdue'); }); }
   function sar(n) { return num(Math.round(Number(n) || 0)); }
@@ -1216,6 +1307,7 @@
     ['a_re7', 'med', 'Expiring in 7 days', 'Exit re-entry visa expiring within 7 days', 'تأشيرة الخروج والعودة تنتهي خلال 7 أيام', function (r) { return isOpen(r) && r.re === 'Expiring in 7 Days'; }],
     ['a_renr', 'med', 'Re-entry not recorded', 'Re-entry details missing for a vacation not yet back', 'بيانات الخروج والعودة ناقصة لإجازة لم يعد صاحبها', function (r) { return isOpen(r) && r.re === 'Not Recorded'; }],
     ['a_unver', 'low', 'Return Unverified', 'Leave ended but no vacation record confirms the return', 'انتهت الإجازة ولا يوجد سجل يؤكد العودة', function (r) { return r.st === 'Return Unverified'; }],
+    ['a_atk', 'med', 'Air ticket to book', 'The CEO approved the air ticket; book it and add the booking reference', 'وافق الرئيس التنفيذي على التذكرة؛ احجزها وأضف رقم الحجز', function (r) { return !!(r.atk && r.atk.st === 'Approved' && !r.atk.booked); }],
     ['a_refund', 'low', 'Refund pending · SAR', 'Airfare refund still pending', 'استرداد قيمة التذكرة ما زال معلقاً', function (r) { return r.pd > 0; }]];
   function actSpecs() { return ACT.map(function (a) { return { id: a[0], client: true, short: L(a[2]), title: L(a[2]), why: tr(a[3], a[4]) }; }); }
   function actClient() {
@@ -1295,6 +1387,8 @@
     if (!rs.length && F.company && !DATA.some(function (r) { return r.company === F.company; })) { h += alertBox('warn', esc(L('NO DATA')) + ': ' + esc(tr('ERP returned no annual leave records for this company that your user can read.', 'لم يُرجع النظام سجلات إجازة سنوية لهذه الشركة يمكنك قراءتها.'))); }
     h += kpiRow(kpiDefs(rs), true);
     h += '<div class="dms-main2">' + actionsPanel(AM) + '<div class="dms-stackcol">' + panel(L('Leave calendar'), calendar(rs), '', esc(L('Employees on annual leave per day. Click a day to see who.'))) + '</div></div>';
+    var at = atkRows().sort(function (a, b) { return (atkOpen(b) - atkOpen(a)) || (a.dep < b.dep ? -1 : 1); });
+    h += atkPanel('t_atk_top', at.slice(0, 8), 8, '<button type="button" class="dms-linkbtn" data-act="kpi" data-v="goto:travel">' + esc(L('see all')) + ' (' + num(at.length) + ')</button>');
     h += two(panel(L('Location coverage'), coverage(rs), '', esc(tr('Active employees as of today; on vacation and overdue count as away.', 'الموظفون النشطون حتى اليوم؛ من في إجازة أو متأخر يُحتسب غائباً.'))),
       panel(L('Employees by vacation status'), vbars(['Re-joined', 'On Vacation', 'Not Yet Departed', 'Upcoming', 'Overdue', 'Completed', 'Return Unverified'].map(function (n) { return { n: n, v: rs.filter(function (r) { return r.st === n; }).length, c: ST[n] }; }).filter(function (i) { return i.v; }))));
     h += two(panel(L('Exit re-entry (not yet returned)'), vbars(['Expired', 'Expiring in 7 Days', 'Valid', 'Not Recorded'].map(function (n) { return { n: n, v: o.filter(function (r) { return r.re === n; }).length, c: { 'Expired': 'crit', 'Expiring in 7 Days': 'warn', 'Valid': 'good', 'Not Recorded': 'mute' }[n] }; }))),
@@ -1340,7 +1434,7 @@
     var rs = rows(), wt = rs.filter(function (r) { return r.tk && r.tk !== 'No Ticket Record'; }), wr = rs.filter(function (r) { return r.rf && r.rf !== 'Not Applicable'; }), o = rs.filter(isOpen), noT = o.filter(function (r) { return r.tk === 'No Ticket Record'; }).length;
     var tot = function (k) { return wr.reduce(function (a, r) { return a + r[k]; }, 0); }, cnt = function (a, k) { var m = {}; a.forEach(function (r) { var v = r[k] || '–'; m[v] = (m[v] || 0) + 1; }); return Object.keys(m).map(function (n) { return { n: n, v: m[n], c: n === 'No Ticket Record' ? 'mute' : 'info' }; }); };
     return kpis([kpi({ label: L('Tickets recorded'), val: num(wt.length), sub: esc(L(noT + ' of ' + o.length + ' open vacations have none')) }), kpi({ label: L('Refund claimed · SAR'), val: sar(tot('cl')) }), kpi({ label: L('Refund received · SAR'), dot: 'var(--dms-ok)', val: sar(tot('rc')) }), kpi({ label: L('Refund pending · SAR'), dot: tot('pd') ? 'var(--dms-bad)' : null, val: sar(tot('pd')) })]) +
-      two(panel(L('Ticket status'), o.length ? vbars(cnt(o, 'tk')) : empty(L('None')), '', esc(L('Vacations not yet re-joined'))), panel(L('Refund status'), wr.length ? vbars(cnt(wr, 'rf').map(function (i) { return Object.assign(i, { c: 'warn' }); })) : empty(L('No refunds to track.')), '', esc(L('Records with a refund claim')))) + refundTable(rs);
+      two(panel(L('Ticket status'), o.length ? vbars(cnt(o, 'tk')) : empty(L('None')), '', esc(L('Vacations not yet re-joined'))), panel(L('Refund status'), wr.length ? vbars(cnt(wr, 'rf').map(function (i) { return Object.assign(i, { c: 'warn' }); })) : empty(L('No refunds to track.')), '', esc(L('Records with a refund claim')))) + atkPanel('t_atk', atkRows()) + refundTable(rs);
   }
   function vReentry() {
     var o = rows().filter(isOpen), c = function (n) { return o.filter(function (r) { return r.re === n; }).length; }, need = o.filter(function (r) { return r.re !== 'Valid'; }).sort(function (a, b) { return (b.over - a.over) || (a.frm > b.frm ? 1 : -1); });

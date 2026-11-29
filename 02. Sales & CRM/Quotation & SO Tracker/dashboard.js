@@ -922,7 +922,7 @@
     if (!OVL) { return ''; }
     return '<div class="dms-overlay dms-center" data-act="ovbg"><div class="dms-modal" role="dialog" aria-modal="true" aria-labelledby="dms-dialog-title"><div class="dms-dhead"><h3 id="dms-dialog-title">' + esc(OVL.title) + '</h3><button type="button" class="dms-x" data-act="closeov" aria-label="' + esc(tr('Close', 'إغلاق')) + '">×</button></div>' + regTable(OVL.spec) + '</div></div>';
   }
-  function renderOverlay() { var el = $('[data-ref="overlay"]'); if (!el) { return; } $('.dms-app').inert = !!OVL; delete TBL.drill; el.innerHTML = overlayHTML(); fillTables(); var x = el.querySelector('.dms-x'); if (x) { x.focus(); } }
+  function renderOverlay() { var el = $('[data-ref="overlay"]'); if (!el) { return; } $('.dms-app').inert = !!OVL; delete TBL.drill; el.innerHTML = overlayHTML(); fillTables(); fitOverlay(); var x = el.querySelector('.dms-x'); if (x) { x.focus(); } }
   function closeOverlay() {
     var previous = OVL; OVL = null; renderOverlay();
     if (!previous) { return; }
@@ -1423,7 +1423,37 @@
     paint($('[data-ref="pendwrap"]'), pendingBtnHTML());
     paint($('[data-ref="tabs"]'), tabsHTML());
   }
-  function renderToolbar() { paint($('[data-ref="tb"]'), toolbarHTML()); paint($('[data-ref="chips"]'), chipsHTML()); renderHeaderState(); }
+  function renderToolbar() { paint($('[data-ref="tb"]'), toolbarHTML()); paint($('[data-ref="chips"]'), chipsHTML()); renderHeaderState(); if (POP) { fitPop(); } }
+  /* Bottom edge of ERP's sticky top bar and page title bar. The Workspace editor is its own layer (z-index 1), so nothing this
+     block draws can cover them: popups and dialogs have to start below this line. 0 outside ERP. */
+  function erpTop() {
+    var top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(function (s) {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = G.getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) { top = b.bottom; }
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    return Math.round(top);
+  }
+  /* Keep an open popover (period / filters) on screen: cap it to the visible height below the ERP header, scroll the page
+     just enough to show it, then scroll inside it, and keep it inside the left/right edges. */
+  function fitPop() {
+    var p = HOST.querySelector('.dms-pop'); if (!p) { return; }
+    p.style.maxHeight = ''; p.style.translate = '';
+    var vw = document.documentElement.clientWidth || G.innerWidth, vh = Math.min(G.innerHeight, (G.visualViewport && G.visualViewport.height) || G.innerHeight), nav = erpTop();
+    p.style.maxHeight = Math.max(200, vh - nav - 16) + 'px'; p.style.overflowY = 'auto';
+    var r = p.getBoundingClientRect();
+    if (r.bottom > vh - 8) { var by = Math.min(r.bottom - vh + 8, r.top - nav - 48); if (by > 0) { try { G.scrollBy(0, by); } catch (e) { /* ignore */ } r = p.getBoundingClientRect(); } }
+    if (r.bottom > vh - 8) { p.style.maxHeight = Math.max(160, vh - 8 - r.top) + 'px'; }
+    r = p.getBoundingClientRect();
+    var dx = r.left < 8 ? 8 - r.left : (r.right > vw - 8 ? Math.max(8 - r.left, vw - 8 - r.right) : 0);
+    if (dx) { p.style.translate = Math.round(dx) + 'px 0'; }
+  }
+  function fitOverlay() { var o = HOST.querySelector('.dms-overlay'); if (o) { var top = erpTop(); o.style.paddingTop = top ? (top + 12) + 'px' : ''; } }
   function renderSoft() {
     PERIOD = curPeriod(); MM = buildModel();
     var dr = TBL.drill; TBL = {}; if (dr) { TBL.drill = dr; }   // keep an open drill-down table registered
@@ -1580,6 +1610,7 @@
   HOST.addEventListener('pointerleave', hideTip, SIG);
   HOST.addEventListener('focusin', function (ev) { var n = ev.target.closest && ev.target.closest('[data-tip]'); if (n) { showTip(n); } }, SIG);
   HOST.addEventListener('focusout', hideTip, SIG);
+  G.addEventListener('resize', function () { if (OVL) { fitOverlay(); } if (POP) { fitPop(); } }, SIG);
   document.addEventListener('pointerdown', function (ev) {   // clicks outside the block close an open popover
     if (!POP) { return; } var p = ev.composedPath ? ev.composedPath() : [];
     for (var i = 0; i < p.length; i++) { if (p[i] === HOST) { return; } }

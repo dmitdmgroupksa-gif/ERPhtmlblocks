@@ -895,6 +895,7 @@
     var o = HOST.querySelector('.dms-overlay'); if (!o) { return; }
     o.style.top = o.style.left = o.style.width = o.style.height = o.style.right = o.style.bottom = '';
     var r = o.getBoundingClientRect(), vw = document.documentElement.clientWidth || G.innerWidth, vh = G.innerHeight;
+    var top = erpTop(); o.style.paddingTop = top ? (top + 12) + 'px' : '';
     if (Math.abs(r.top) < 1 && Math.abs(r.left) < 1 && Math.abs(r.height - vh) < 2 && Math.abs(r.width - vw) < 2) { return; }
     o.style.right = o.style.bottom = 'auto'; o.style.top = (-r.top) + 'px'; o.style.left = (-r.left) + 'px'; o.style.width = vw + 'px'; o.style.height = vh + 'px';
   }
@@ -1038,7 +1039,36 @@
     paint($('[data-ref="pendwrap"]'), pendingBtnHTML());
     paint($('[data-ref="tabs"]'), tabsHTML());
   }
-  function renderToolbar() { paint($('[data-ref="tb"]'), toolbarHTML()); paint($('[data-ref="chips"]'), chipsHTML()); renderHeaderState(); }
+  function renderToolbar() { paint($('[data-ref="tb"]'), toolbarHTML()); paint($('[data-ref="chips"]'), chipsHTML()); renderHeaderState(); if (POP) { fitPop(); } }
+  /* Keep an open popover (period / filters) on screen: cap it to the visible height below the ERP top bar, scroll the page
+     just enough to show it, then scroll inside it if the page cannot move further, and keep it inside the left/right edges. */
+  /* Bottom edge of ERP's sticky top bar and page title bar. The Workspace editor is its own layer (z-index 1), so nothing this
+     block draws can cover them: popups and dialogs have to start below this line. 0 outside ERP. */
+  function erpTop() {
+    var top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(function (s) {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = G.getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) { top = b.bottom; }
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    return Math.round(top);
+  }
+  function fitPop() {
+    var p = HOST.querySelector('.dms-pop'); if (!p) { return; }
+    p.style.maxHeight = ''; p.style.translate = '';
+    var vw = document.documentElement.clientWidth || G.innerWidth, vh = Math.min(G.innerHeight, (G.visualViewport && G.visualViewport.height) || G.innerHeight), nav = erpTop();
+    var room = vh - nav - 16; p.style.maxHeight = Math.max(200, room) + 'px'; p.style.overflowY = 'auto';
+    var r = p.getBoundingClientRect();
+    if (r.bottom > vh - 8) { var by = Math.min(r.bottom - vh + 8, r.top - nav - 48); if (by > 0) { try { G.scrollBy(0, by); } catch (e) { /* ignore */ } r = p.getBoundingClientRect(); } }
+    if (r.bottom > vh - 8) { p.style.maxHeight = Math.max(160, vh - 8 - r.top) + 'px'; }
+    r = p.getBoundingClientRect();
+    var dx = r.left < 8 ? 8 - r.left : (r.right > vw - 8 ? Math.max(8 - r.left, vw - 8 - r.right) : 0);
+    if (dx) { p.style.translate = Math.round(dx) + 'px 0'; }
+  }
   function contentHTML() {
     if (!BOOTED) {
       return '<div class="dms-grid dms-kpis dms-ov-kpis" aria-busy="true">' + skel(CFG.kpiCount || 6, 'dms-skel-kpi') + '</div><div class="dms-main2"><div class="dms-skel dms-skel-panel"></div><div class="dms-skel dms-skel-panel"></div></div>' +
@@ -1214,7 +1244,7 @@
       HOST.addEventListener(type, function (ev) { var n = ev.composedPath ? ev.composedPath()[0] : ev.target; if (n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable)) { ev.stopPropagation(); } }, SIG);
     });
     G.addEventListener('scroll', function () { if (OVL) { pinOverlay(); } }, Object.assign({ capture: true, passive: true }, SIG || {}));
-    G.addEventListener('resize', function () { if (OVL) { pinOverlay(); } }, SIG);
+    G.addEventListener('resize', function () { if (OVL) { pinOverlay(); } if (POP) { fitPop(); } }, SIG);
     HOST.addEventListener('pointerover', onOver, SIG);
     HOST.addEventListener('pointerleave', hideTip, SIG);
     HOST.addEventListener('focusin', function (ev) { var n = ev.target.closest && ev.target.closest('[data-tip]'); if (n) { showTip(n); } }, SIG);
@@ -1241,6 +1271,9 @@
   var PRE_F = ['name', 'company', 'total_amount', 'start_date', 'end_date', 'status'];
   var LIC_FIELDS = [['com_lic_exp', 'Commercial Licence', 'Government', 'com_act_no', 1], ['cd_date_to', 'Civil Defense Certificate', 'Government', 'civil_def_no'], ['national_adress_expiry', 'National Address', 'Government', null, 1], ['industrial_expiry', 'Industrial License', 'Government', null], ['construction_environmental_permit_expiry', 'Construction Env. Permit', 'Government', null], ['operational_environmental_permit_expiry', 'Operational Env. Permit', 'Government', null], ['fire_expiry', 'Fire Maintenance Contract', 'Service Contract', null], ['camera_expiry', 'Camera Maintenance Contract', 'Service Contract', null], ['cleanig_exp_date', 'Cleaning Contract', 'Service Contract', null]];
   var COLORS = { ok: '#1e9e5a', warn: '#d98a0b', danger: '#d93f3f', muted: '#9aa6b6' };
+  /* Facility types that need Civil Defense, Commercial Licence / Municipality and National Address (must match the form's Depends On rule). */
+  var COMM_TYPES = ['Warehouse', 'Showroom', 'Office'];
+  function isComm(f) { return COMM_TYPES.indexOf(f.facility_detail) >= 0; }
   function win() { return +F.win || 60; }
   function dd(v) { return v ? String(v).slice(0, 10) : null; }
   function mk(o) { o.expiry = dd(o.expiry); o.days = o.expiry ? diffDays(TODAY, o.expiry) : null; return o; }
@@ -1252,7 +1285,7 @@
       var active = f.facility_contract_status === 'Active';
       I.ejar.push(mk({ category: 'EJAR', src: 'ejar', dt: FAC, doc: f.name, entity: f.facility_name || f.name, company: f.company || '—', name: (f.facility_detail || '') + ' • ' + (f.facility_type || ''), detail: f.facility_detail || '', ref: f.contract_number || '—', expiry: f.rentdate_to, from: dd(f.date_frm), rent: f.rent_amount || 0, auto: f.auto_renewal || '—', fstatus: f.facility_contract_status || 'Not set', active: active, loc: f.location || '' }));
       if (!active) { return; }
-      LIC_FIELDS.forEach(function (lf) { if (!f[lf[0]]) { return; } I.lic.push(mk({ category: 'License', src: lf[0], dt: FAC, doc: f.name, group: lf[2], entity: f.facility_name || f.name, company: f.company || '—', name: lf[1], ref: (lf[3] && f[lf[3]]) || '—', authority: lf[4] ? (f.municipality || '') : '', expiry: f[lf[0]] })); });
+      LIC_FIELDS.forEach(function (lf) { if (!f[lf[0]]) { return; } if (!isComm(f) && ['com_lic_exp', 'cd_date_to', 'national_adress_expiry'].indexOf(lf[0]) >= 0) { return; } I.lic.push(mk({ category: 'License', src: lf[0], dt: FAC, doc: f.name, group: lf[2], entity: f.facility_name || f.name, company: f.company || '—', name: lf[1], ref: (lf[3] && f[lf[3]]) || '—', authority: lf[4] ? (f.municipality || '') : '', expiry: f[lf[0]] })); });
     });
     ENT.forEach(function (e) {
       if (!e.canc) { I.cr.push(mk({ category: 'CR', src: 'cr', dt: COM, doc: e.id, entity: e.n, name: e.type, loc: e.loc, ref: e.cr, uni: e.uni, chamber: e.ch, expiry: e.crExp })); }
@@ -1287,7 +1320,7 @@
 
   /* ============================================================ actions pending */
   function gapRows() {
-    var act = ENT.filter(function (e) { return !e.canc; }), comm = FACS.filter(function (f) { return f.facility_contract_status === 'Active' && f.facility_detail !== 'Accomadation'; }), o = [];
+    var act = ENT.filter(function (e) { return !e.canc; }), comm = FACS.filter(function (f) { return f.facility_contract_status === 'Active' && isComm(f); }), o = [];
     act.forEach(function (e) { if (e.misa && !e.misaExp) { o.push({ dt: COM, name: e.id, title: e.n, gap: 'MISA expiry missing' }); } if (!e.naExp) { o.push({ dt: COM, name: e.id, title: e.n, gap: 'National Address expiry missing' }); } if (/^0+$/.test(e.cr)) { o.push({ dt: COM, name: e.id, title: e.n, gap: 'Placeholder CR number (0000000000)' }); } });
     comm.forEach(function (f) { if (!f.com_lic_exp) { o.push({ dt: FAC, name: f.name, title: f.facility_name || f.name, gap: 'Commercial Licence expiry missing' }); } if (!f.cd_date_to) { o.push({ dt: FAC, name: f.name, title: f.facility_name || f.name, gap: 'Civil Defense date missing' }); } });
     return o;
@@ -1371,8 +1404,8 @@
     return h + panel(L('All tracked items'), itemTable('t_all', a, ['cat', 'entity', 'name', 'ref', 'expiry', 'days', 'status'], 15), '', esc(num(a.length) + ' ' + L('items')));
   }
   function gapsPanel() {
-    var act = ENT.filter(function (e) { return !e.canc; }), comm = FACS.filter(function (f) { return f.facility_contract_status === 'Active' && f.facility_detail !== 'Accomadation'; });
-    var out = [[ENT.filter(function (e) { return !e.zakat; }).length, 'Zakat details empty', 'of ' + ENT.length + ' entities', COM, {}], [act.filter(function (e) { return e.misa && !e.misaExp; }).length, 'MISA expiry missing', 'active entities with a MISA no. but no expiry (branches share the HQ MISA no.)', COM, { cr_cancelled: 0, misa_expiry: ['is', 'not set'] }], [act.filter(function (e) { return !e.naExp; }).length, 'National Address expiry missing', 'active entities', COM, { cr_cancelled: 0, national_address_expiry: ['is', 'not set'] }], [comm.filter(function (f) { return !f.com_lic_exp; }).length, 'Commercial Licence expiry missing', 'active non-accommodation facilities', FAC, { facility_contract_status: 'Active', com_lic_exp: ['is', 'not set'] }], [comm.filter(function (f) { return !f.cd_date_to; }).length, 'Civil Defense date missing', 'active non-accommodation facilities', FAC, { facility_contract_status: 'Active', cd_date_to: ['is', 'not set'] }], [D.pre && D.pre.length === 0 ? 1 : 0, 'No Prepaid Expense records', 'nothing to track under EJAR prepaid yet', PRE, {}], [act.filter(function (e) { return /^0+$/.test(e.cr); }).length, 'Placeholder CR number (0000000000)', 'check entity record', COM, { cr_number: '0000000000' }], [ENT.filter(function (e) { return e.ind; }).length, 'Industrial License field has dates only', "field is not labelled 'expiry' — confirm meaning before alerting", COM, { industrial_license1: ['is', 'set'] }]].filter(function (g) { return g[0]; });
+    var act = ENT.filter(function (e) { return !e.canc; }), comm = FACS.filter(function (f) { return f.facility_contract_status === 'Active' && isComm(f); });
+    var out = [[ENT.filter(function (e) { return !e.zakat; }).length, 'Zakat details empty', 'of ' + ENT.length + ' entities', COM, {}], [act.filter(function (e) { return e.misa && !e.misaExp; }).length, 'MISA expiry missing', 'active entities with a MISA no. but no expiry (branches share the HQ MISA no.)', COM, { cr_cancelled: 0, misa_expiry: ['is', 'not set'] }], [act.filter(function (e) { return !e.naExp; }).length, 'National Address expiry missing', 'active entities', COM, { cr_cancelled: 0, national_address_expiry: ['is', 'not set'] }], [comm.filter(function (f) { return !f.com_lic_exp; }).length, 'Commercial Licence expiry missing', 'active warehouse / showroom / office facilities', FAC, { facility_contract_status: 'Active', facility_detail: ['in', COMM_TYPES.join(',')], com_lic_exp: ['is', 'not set'] }], [comm.filter(function (f) { return !f.cd_date_to; }).length, 'Civil Defense date missing', 'active warehouse / showroom / office facilities', FAC, { facility_contract_status: 'Active', facility_detail: ['in', COMM_TYPES.join(',')], cd_date_to: ['is', 'not set'] }], [D.pre && D.pre.length === 0 ? 1 : 0, 'No Prepaid Expense records', 'nothing to track under EJAR prepaid yet', PRE, {}], [act.filter(function (e) { return /^0+$/.test(e.cr); }).length, 'Placeholder CR number (0000000000)', 'check entity record', COM, { cr_number: '0000000000' }], [ENT.filter(function (e) { return e.ind; }).length, 'Industrial License field has dates only', "field is not labelled 'expiry' — confirm meaning before alerting", COM, { industrial_license1: ['is', 'set'] }]].filter(function (g) { return g[0]; });
     var url = function (dt, f) { return '/app/' + dt.toLowerCase().replace(/[^a-z0-9]+/g, '-') + (Object.keys(f).length ? '?' + Object.keys(f).map(function (k) { var v = f[k]; return encodeURIComponent(k) + '=' + encodeURIComponent(typeof v === 'object' ? JSON.stringify(v) : v); }).join('&') : ''); };
     return panel(L('Data gaps in ERP'), out.length ? '<ul class="gr-gaps">' + out.map(function (g) { return '<li><div><b>' + esc(L(g[1])) + '</b><span class="dms-sm">' + esc(L(g[2])) + '</span></div><span>' + stat('warn', num(g[0])) + ' <a class="dms-link" href="' + esc(url(g[3], g[4])) + '" target="_blank" rel="noopener noreferrer">' + esc(L('Open')) + ' ↗</a></span></li>'; }).join('') + '</ul>' : empty(L('No gaps found.')), '', esc(L('fix at source')));
   }
