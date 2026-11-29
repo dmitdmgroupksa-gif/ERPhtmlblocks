@@ -127,10 +127,13 @@ async function run(cfg) {
       const [pe, pr, fi, rf, la] = await Promise.all(['[data-act="pending"]', '[data-v="period"]', '[data-v="filters"]', '[data-ref="refresh"]', '.dms-lang'].map(s => t.$(s).count().then(n => n ? box(t.$(s)) : null)));
       assert.ok(la.x > rf.x && (!fi || rf.x > fi.x) && (!fi || fi.x > pr.x) && pr.x > pe.x); ok('toolbar order right→left: language, refresh, filters, period, pending');
     }
-    assert.ok(await t.$('#dms-pending').count() === 1, 'actions pending panel on the first tab'); ok('actions pending section on the first tab');
+    /* cfg.pendingTab: a dashboard that keeps the actions pending panel on its own tab instead of the first one */
+    if (cfg.pendingTab) { await t.$('[data-act="tab"][data-v="' + cfg.pendingTab + '"]').click(); await t.idle(); }
+    assert.ok(await t.$('#dms-pending').count() === 1, 'actions pending panel on the ' + (cfg.pendingTab || 'first') + ' tab'); ok('actions pending section on the ' + (cfg.pendingTab ? '"' + cfg.pendingTab + '"' : 'first') + ' tab');
     const hrefs = await t.$('.dms-arow').evaluateAll(a => a.map(x => x.getAttribute('href')));
     if (cfg.expectActions !== false) { assert.ok(hrefs.length > 0 && hrefs.every(h => /^\/app\/[a-z0-9-]+\/[^/]+$/.test(h)), 'action rows link to records'); ok('action rows link to ERP records (' + hrefs[0] + ')'); }
     await shot(t.page, 'overview-en-1440');
+    if (cfg.pendingTab) { await t.$('[data-act="tab"][data-v="' + tabs[0] + '"]').click(); await t.idle(); }
     for (const id of tabs.slice(1).concat([tabs[0]])) {
       await t.$('[data-act="tab"][data-v="' + id + '"]').click(); await t.idle();
       assert.equal(await t.$('#dms-tab-' + id).getAttribute('aria-selected'), 'true'); const txt = await t.$('[data-ref="content"]').innerText(); assert.ok(txt.length > 40, id); assert.ok(!/">|<\/?[a-z]+[ >]/i.test(txt), 'markup leaked into visible text on ' + id);
@@ -198,6 +201,7 @@ async function run(cfg) {
     /* empty state */
     if (cfg.quiet) {
       t = await open(cfg.quiet()); await t.idle(); await t.$('[data-act="tab"]').first().click(); await t.idle();   /* a dashboard may open on another tab (APP.defaultTab) */
+      if (cfg.pendingTab) { await t.$('[data-act="tab"][data-v="' + cfg.pendingTab + '"]').click(); await t.idle(); }
       assert.match(await t.$('.dms-actpanel').innerText(), /Nothing pending/); assert.equal((await t.$('[data-act="pending"] b').innerText()).trim(), '0'); await shot(t.page, 'state-empty-1440', { fullPage: false }); ok('empty state when nothing is pending');
       assert.deepEqual(t.errors, []); await t.ctx.close();
     }
