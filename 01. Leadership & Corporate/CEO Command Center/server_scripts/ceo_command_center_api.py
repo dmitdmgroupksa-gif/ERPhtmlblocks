@@ -377,9 +377,21 @@ def classify(err):
     return "unavailable", text[:240]
 
 
+# Sources that can put a row in the CEO panel (a decision or a critical item). Failures elsewhere are
+# listed in Source health but are not counted as "sources unavailable", because the panel does not show their rows.
+CEO_SOURCES = ["workflow", "credit_limits", "vacations", "facilities", "company_docs", "vehicle_issues", "vehicle_docs", "it_tickets"]
+
+
+def can_read(dt):
+    try:
+        return bool(frappe.has_permission(dt, "read"))
+    except Exception:
+        return True
+
+
 def run(src, dept, label, doctypes, fields_by_dt, fn):
     entry = {"key": src, "dept": dept, "label": label, "doctypes": doctypes, "state": "complete", "message": "",
-             "scope": "company" if company else "all", "retrieved": now_s, "rows": 0}
+             "scope": "company" if company else "all", "retrieved": now_s, "rows": 0, "ceo": 1 if src in CEO_SOURCES else 0}
     for dt in fields_by_dt:
         miss = missing_fields(dt, fields_by_dt[dt])
         if miss:
@@ -403,6 +415,16 @@ def run(src, dept, label, doctypes, fields_by_dt, fn):
         unpacked = classify(e)
         st = unpacked[0]
         msg = unpacked[1]
+        if st == "unavailable":
+            # frappe.PermissionError often has an empty message; check the role so it is reported as no access, not as a broken source.
+            denied = [d for d in doctypes if not can_read(d)]
+            if denied:
+                st = "restricted"
+                msg = "Your ERP role cannot read " + ", ".join(denied) + "."
+            elif not msg.strip():
+                # A bare frappe.PermissionError (raised by get_list when the role has no read access) has no text.
+                st = "restricted"
+                msg = "Your ERP role cannot read " + ", ".join(doctypes) + "."
         entry["state"] = st
         entry["message"] = msg
     entry["rows"] = len(ACTIONS) - before
@@ -2036,7 +2058,7 @@ def execute(with_perf):
         out.append(a)
     # Unavailable/restricted sources become data-verification rows so they are never silent zeros.
     for s in SOURCES:
-        if s["state"] in ["restricted", "unavailable", "not_configured", "partial"] and s["key"] != "dmcc":
+        if s["state"] in ["restricted", "unavailable", "not_configured", "partial"] and s["key"] != "dmcc" and s.get("ceo"):
             out.append({"key": "source::" + s["key"], "source": s["key"], "doctype": ", ".join(s["doctypes"][:2]), "name": "", "type": "source_state",
                         "dept": s["dept"] if s["dept"] != "all" else "overview", "group": "verification", "severity": "verify",
                         "title": s["label"] + " — " + s["state"].replace("_", " "), "reason": s["message"] or "", "owner": "", "owner_basis": "unassigned", "unowned": 0,

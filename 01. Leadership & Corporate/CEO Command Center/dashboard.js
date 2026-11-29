@@ -34,6 +34,8 @@
   const GROUPS = [['decision', 'Workflow actions'], ['escalation', 'Escalations'], ['followup', 'Department follow-up'], ['verification', 'Data verification']];
   const CEO_GROUPS = GROUPS.slice(0, 2);   // the CEO panel lists only the CEO's decisions and critical escalations
   const SEV = { critical: 'Critical', overdue: 'Overdue', due_soon: 'Due soon', pending: 'Pending', verify: 'Needs verification' };
+  /* Sources whose rows can reach the CEO panel; older payloads have no flag and all count. */
+  const ceoSrc = s => s.ceo !== 0, srcDown = s => ceoSrc(s) && ['restricted', 'unavailable', 'not_configured'].includes(s.state);
   const STATE_TEXT = { complete: 'Complete', partial: 'Data incomplete', restricted: 'Permission restricted', not_configured: 'Not configured', unavailable: 'Source unavailable', configured: 'Configured', external: 'External' };
   const ICONS = {
     refresh: '<path d="M20 11a8 8 0 1 0-2.34 5.66"/><path d="M20 4v7h-7"/>', open: '<path d="M14 4h6v6M20 4l-9 9M19 14v5H5V5h5"/>', prev: '<path d="m15 6-6 6 6 6"/>', next: '<path d="m9 6 6 6-6 6"/>',
@@ -311,7 +313,7 @@
   function statusLine() {
     const d = curData();
     if (!d) return S.busy ? t('Loading…') : '';
-    const bad = (d.sources || []).filter(s => !['complete', 'configured'].includes(s.state) && s.scope !== 'external').length;
+    const bad = (d.sources || []).filter(s => srcDown(s) && s.scope !== 'external').length;
     const when = d._stale && d._savedAt ? t('Saved') + ' ' + new Date(d._savedAt).toTimeString().slice(0, 5) : t('Updated') + ' ' + String(d.retrieved || '').slice(11, 16);
     return esc(when) + (S.busy ? ' · <span class="cc-live">' + t('Updating…') + '</span>' : '') + (bad ? ' · <b>' + n0(bad) + ' ' + t(bad === 1 ? 'source unavailable' : 'sources unavailable') + '</b>' : '');
   }
@@ -374,7 +376,7 @@
     }).join('') + '</div>';
   }
   function healthBlock(sources, deptKey) {
-    const list = (sources || []).filter(s => !deptKey || s.dept === deptKey || s.dept === 'all');
+    const list = (sources || []).filter(s => ceoSrc(s) && (!deptKey || s.dept === deptKey || s.dept === 'all'));
     const bad = list.filter(s => !['complete', 'configured'].includes(s.state));
     return '<details class="cc-health"' + (bad.some(s => ['restricted', 'unavailable'].includes(s.state)) && deptKey ? ' open' : '') + '><summary>' + icon('down', 'chev') + '<b>' + t('Source health') + '</b>'
       + (bad.length ? pill(n0(bad.length) + ' / ' + n0(list.length) + ' ' + t('need attention'), 'warn') : pill(n0(list.length) + ' ' + t('sources') + ' · ' + t('Complete'), 'good')) + '</summary>'
@@ -411,7 +413,7 @@
     const head = '<div class="cc-mx-r cc-mx-h" aria-hidden="true"><span>' + t('Department') + '</span><span>' + t('Decisions') + '</span><span>' + t('Critical') + '</span><span>' + t('Overdue') + '</span><span class="cc-mx-x">' + t('Oldest due') + '</span></div>';
     const num = (v, bad) => '<span class="num' + (v ? (bad ? ' bad-text' : '') : ' zero') + '">' + n0(v || 0) + '</span>';
     const body = depts().map(x => {
-      const m = d.matrix[x.key] || {}, unavailable = (d.sources || []).filter(s => s.dept === x.key && ['restricted', 'unavailable'].includes(s.state)).length;
+      const m = d.matrix[x.key] || {}, unavailable = (d.sources || []).filter(s => s.dept === x.key && srcDown(s)).length;
       return '<button type="button" class="cc-mx-r" data-tab="' + x.key + '" data-fk="mx:' + x.key + '" aria-label="' + esc(t(x.label) + ': ' + t('Critical') + ' ' + (m.critical || 0) + ', ' + t('Overdue') + ' ' + (m.overdue || 0)) + '"><span class="cc-mx-n"><b>' + esc(t(x.label)) + '</b>'
         + (unavailable ? '<small class="bad-text">' + n0(unavailable) + ' ' + t(unavailable === 1 ? 'source unavailable' : 'sources unavailable') + '</small>' : '') + '</span>'
         + num(m.decision) + num(m.critical, 1) + num(m.overdue, 1) + '<span class="cc-mx-x cc-mx-d">' + (m.oldest_due ? fmtDate(m.oldest_due) : '<span class="muted">—</span>') + '</span></button>';
@@ -518,7 +520,7 @@
       + (d.row_total > (d.rows || []).length ? '<p class="cc-basis">Showing the first ' + n0(d.rows.length) + ' of ' + n0(d.row_total) + ' actions. Use the department dashboard for the full list.</p>' : ''), '', 'cc-queue');
   }
   function sourceNotes(d) {
-    const bad = (d.sources || []).filter(s => !['complete', 'configured'].includes(s.state));
+    const bad = (d.sources || []).filter(s => ceoSrc(s) && !['complete', 'configured'].includes(s.state));
     return bad.map(s => '<div class="cc-note ' + (s.state === 'partial' || s.state === 'not_configured' ? 'warn' : 'bad') + '"><b>' + esc(s.label) + ' — ' + esc(t(STATE_TEXT[s.state] || s.state)) + '.</b> ' + esc(s.message || '') + ' Its actions are not counted, so totals here are incomplete.</div>').join('')
       + ((d.sources || []).some(s => s.scope === 'unscoped') && S.company ? '<div class="cc-note">Some sources have no verified Company link and are not filtered by company. They are labelled “No company link” in Source health.</div>' : '');
   }

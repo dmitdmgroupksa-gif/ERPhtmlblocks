@@ -1542,7 +1542,7 @@ function tkF(extra) { return [['project', 'in', PIN()]].concat(extra || []); }
 var OVR = function () { return [['status', '=', 'Overdue'], ['exp_end_date', '<', TODAY]]; };
 function empNames(users) { if (!users.length) { return Promise.resolve({}); } return gl('Employee', { fields: ['user_id', 'employee_name'], filters: [['user_id', 'in', users]], limit: 500 }).then(function (r) { var m = {}; r.forEach(function (e) { m[e.user_id] = e.employee_name; }); return m; }, function () { return {}; }); }
 function tkPost(rows) {
-  if (!rows.length) { return rows; }
+  if (!rows.length) { return Promise.resolve(rows); }   /* always a promise: delayRows() chains .then on it */
   return gl('ToDo', { fields: ['reference_name', 'allocated_to'], filters: [['reference_type', '=', 'Task'], ['reference_name', 'in', rows.map(function (r) { return r.name; })], ['status', '!=', 'Cancelled']], limit: 500 }).then(function (td) {
     var m = {}; td.forEach(function (x) { (m[x.reference_name] = m[x.reference_name] || []).push(x.allocated_to); });
     return empNames(uniq(td.map(function (x) { return x.allocated_to; }))).then(function (en) { rows.forEach(function (r) { r._asg = (m[r.name] || []).map(function (u) { return en[u] || u; }).join(', '); }); return rows; });
