@@ -32,6 +32,7 @@
     dmcc: 'External DMCC business. Shown separately and never added to native ERP totals.'
   };
   const GROUPS = [['decision', 'Workflow actions'], ['escalation', 'Escalations'], ['followup', 'Department follow-up'], ['verification', 'Data verification']];
+  const CEO_GROUPS = GROUPS.slice(0, 2);   // the CEO panel lists only the CEO's decisions and critical escalations
   const SEV = { critical: 'Critical', overdue: 'Overdue', due_soon: 'Due soon', pending: 'Pending', verify: 'Needs verification' };
   const STATE_TEXT = { complete: 'Complete', partial: 'Data incomplete', restricted: 'Permission restricted', not_configured: 'Not configured', unavailable: 'Source unavailable', configured: 'Configured', external: 'External' };
   const ICONS = {
@@ -54,7 +55,7 @@
     'Overview': 'نظرة عامة', 'Sales': 'المبيعات', 'Procurement': 'المشتريات', 'Finance': 'المالية', 'People & Admin': 'الموارد البشرية والإدارة', 'Projects': 'المشاريع',
     'Operations': 'العمليات', 'Manufacturing': 'التصنيع', 'IT & Assets': 'تقنية المعلومات والأصول', 'Legal & Compliance': 'الشؤون القانونية والامتثال', 'DMCC': 'DMCC',
     'Company': 'الشركة', 'All permitted companies': 'كل الشركات المسموح بها', 'Action due window': 'نافذة الاستحقاق', 'days': 'أيام', 'Apply': 'تطبيق', 'Clear all': 'مسح الكل',
-    'Search actions': 'بحث في الإجراءات', 'My decisions': 'قراراتي', 'Escalations': 'التصعيدات', 'Department follow-up': 'متابعة الإدارات', 'Data verification': 'التحقق من البيانات',
+    'Search actions': 'بحث في الإجراءات', 'My decisions': 'قراراتي', 'Waiting for the CEO': 'بانتظار الرئيس التنفيذي', 'Escalations': 'التصعيدات', 'Department follow-up': 'متابعة الإدارات', 'Data verification': 'التحقق من البيانات',
     'Critical issues': 'مشكلات حرجة', 'Overdue': 'متأخر', 'Due within': 'مستحق خلال', 'Unowned': 'بلا مسؤول', 'Owner': 'المسؤول', 'Unassigned': 'غير مسند',
     'Action queue': 'قائمة الإجراءات', 'Departments': 'الإدارات', 'Department': 'الإدارة', 'Decisions': 'قرارات', 'Critical': 'حرج', 'Follow-up': 'متابعة', 'Oldest due': 'أقدم استحقاق',
     'Upcoming commitments': 'الالتزامات القادمة', 'Company pulse': 'نبض الشركة', 'Source health': 'سلامة المصادر', 'Actions': 'الإجراءات', 'Performance': 'الأداء', 'Upcoming': 'القادم',
@@ -394,28 +395,26 @@
         sub: ap ? (apVal ? t('Value awaiting') + ' ' + apVal + ' · ' : '') + t('Oldest waiting') + ' ' + esc(daysTxt(ap.oldest)) : esc(t('Checking the latest status…')), tip: t('Go to approvals') })
       + kpi({ label: t('Critical issues'), value: n0(tot.critical), tone: tot.critical ? 'bad' : '', act: 'data-att="critical"', on: sevOn('critical'), chip: topDept('critical'), sub: esc(t('Safety, compliance or exposure flags')) })
       + kpi({ label: t('Overdue'), value: n0(tot.overdue), tone: tot.overdue ? 'bad' : '', act: 'data-att="overdue"', on: sevOn('overdue'), chip: tot.oldest_due ? tag(t('Oldest') + ' ' + esc(fmtD(tot.oldest_due, 1))) : '', sub: esc(t('Past a recorded due date')) })
-      + kpi({ label: t('Due within') + ' ' + d.window + ' ' + t('days'), value: n0(tot.due_soon), tone: tot.due_soon ? 'warn' : '', act: 'data-att="due_soon"', on: sevOn('due_soon'), sub: '+ ' + n0(d.upcoming_total || 0) + ' ' + t('dated commitments') })
-      + kpi({ label: t('Unowned'), value: n0(tot.unowned), tone: tot.unowned ? 'warn' : '', act: 'data-att="unowned"', on: sevOn('unowned'), chip: topDept('unowned'), sub: esc(t('Escalations and follow-ups with no owner')) })
       + '</div><p class="cc-legend">' + t('These counts can overlap and should not be added together.') + '</p>';
     const grp = S.group || (cg.decision ? 'decision' : 'escalation');
     let rows, foot;
     if (S.queueAll && S.allRows) { const off = (S.page * 25) % 100; rows = S.allRows.rows.slice(off, off + 25); foot = pagerHTML(S.allRows.total, 25, '<button class="cc-btn sm ghost" data-action="view-top" data-fk="viewtop">' + t('Top items') + '</button>'); }
     else { rows = (d.top[grp] || []).filter(a => matchSev(a) && matchQ(a)); foot = cg[grp] > (d.top[grp] || []).length ? '<div class="cc-pager"><span>' + t('Showing') + ' ' + n0((d.top[grp] || []).length) + ' ' + t('of') + ' ' + n0(cg[grp]) + '</span><button class="cc-btn sm" data-action="view-all" data-fk="viewall">' + t('View all') + '</button></div>' : ''; }
-    const queue = '<div class="cc-qbar"><div class="cc-chips" role="group" aria-label="' + esc(t('Action queue')) + '">' + GROUPS.map(([k, l]) => '<button type="button" data-group="' + k + '" data-fk="grp:' + k + '" aria-pressed="' + (grp === k) + '">' + t(l) + ' <b>' + n0(cg[k]) + '</b></button>').join('') + '</div>' + searchBox('Search actions') + '</div>'
+    const queue = '<div class="cc-qbar"><div class="cc-chips" role="group" aria-label="' + esc(t('Action queue')) + '">' + CEO_GROUPS.map(([k, l]) => '<button type="button" data-group="' + k + '" data-fk="grp:' + k + '" aria-pressed="' + (grp === k) + '">' + t(l) + ' <b>' + n0(cg[k]) + '</b></button>').join('') + '</div>' + searchBox('Search actions') + '</div>'
       + (S.severity ? '<div class="cc-note">' + esc(t(S.severity === 'unowned' ? 'Unowned' : SEV[S.severity] || S.severity)) + ' <button class="cc-link" data-action="clear-sev" data-fk="clearsev">' + t('Show everything') + '</button></div>' : '')
       + (S.queueAll && S.allRows?.error ? stateBox('error', 'Source unavailable', S.allRows.error) : S.queueAll && S.allRows?.busy && !rows.length ? skelRows(6) : '<div' + (S.queueAll && S.allRows?.busy ? ' class="cc-dim" inert aria-busy="true"' : '') + '>' + actionList(rows) + '</div>') + foot;
-    h += '<div class="cc-main2">' + panel(t('Action queue'), queue, '', 'cc-queue') + '<div class="cc-stack">' + matrixPanel(d) + upcomingPanel(d.upcoming, d.upcoming_total, d.horizon) + '</div></div>';
+    h += '<div class="cc-main2">' + panel(t('Action queue'), queue, '', 'cc-queue') + '<div class="cc-stack">' + matrixPanel(d) + '</div></div>';
     h += pulsePanel(d.performance) + healthBlock(d.sources);
     return h;
   }
   function matrixPanel(d) {
-    const head = '<div class="cc-mx-r cc-mx-h" aria-hidden="true"><span>' + t('Department') + '</span><span>' + t('Decisions') + '</span><span>' + t('Critical') + '</span><span>' + t('Overdue') + '</span><span class="cc-mx-x">' + t('Follow-up') + '</span><span class="cc-mx-x">' + t('Unowned') + '</span><span class="cc-mx-x">' + t('Oldest due') + '</span></div>';
+    const head = '<div class="cc-mx-r cc-mx-h" aria-hidden="true"><span>' + t('Department') + '</span><span>' + t('Decisions') + '</span><span>' + t('Critical') + '</span><span>' + t('Overdue') + '</span><span class="cc-mx-x">' + t('Oldest due') + '</span></div>';
     const num = (v, bad) => '<span class="num' + (v ? (bad ? ' bad-text' : '') : ' zero') + '">' + n0(v || 0) + '</span>';
     const body = depts().map(x => {
       const m = d.matrix[x.key] || {}, unavailable = (d.sources || []).filter(s => s.dept === x.key && ['restricted', 'unavailable'].includes(s.state)).length;
       return '<button type="button" class="cc-mx-r" data-tab="' + x.key + '" data-fk="mx:' + x.key + '" aria-label="' + esc(t(x.label) + ': ' + t('Critical') + ' ' + (m.critical || 0) + ', ' + t('Overdue') + ' ' + (m.overdue || 0)) + '"><span class="cc-mx-n"><b>' + esc(t(x.label)) + '</b>'
         + (unavailable ? '<small class="bad-text">' + n0(unavailable) + ' ' + t(unavailable === 1 ? 'source unavailable' : 'sources unavailable') + '</small>' : '') + '</span>'
-        + num(m.decision) + num(m.critical, 1) + num(m.overdue, 1) + '<span class="cc-mx-x">' + num(m.followup) + '</span><span class="cc-mx-x">' + num(m.unowned) + '</span><span class="cc-mx-x cc-mx-d">' + (m.oldest_due ? fmtDate(m.oldest_due) : '<span class="muted">—</span>') + '</span></button>';
+        + num(m.decision) + num(m.critical, 1) + num(m.overdue, 1) + '<span class="cc-mx-x cc-mx-d">' + (m.oldest_due ? fmtDate(m.oldest_due) : '<span class="muted">—</span>') + '</span></button>';
     }).join('');
     return panel(t('Departments'), '<div class="cc-mx">' + head + body + '</div>', '', 'cc-matrix');
   }
@@ -497,7 +496,7 @@
     let h = '<div class="cc-dept-head"><div><h3>' + esc(deptLabel(S.tab)) + '</h3><p>' + esc(DEPT_TEXT[S.tab] || '') + '</p></div><div class="cc-dept-links">' + dash.map(x => '<a class="cc-btn sm ghost" href="' + esc(x.route) + '">' + esc(x.label) + icon('open') + '</a>').join('') + '</div></div>';
     const inds = (d.indicators || {})[S.tab] || [];
     if (inds.length) h += '<div class="cc-kpis cc-kpis-d">' + inds.slice(0, 6).map(i => kpi({ label: i.label, value: n0(i.value), tone: i.tone === 'bad' ? 'bad' : i.tone === 'warn' ? 'warn' : '', sub: esc(i.basis) })).join('') + '</div>';
-    const subs = [['actions', 'Actions', rows.filter(a => a.group !== 'verification').length], ['performance', 'Performance'], ['upcoming', 'Upcoming', (d.upcoming || []).filter(u => u.dept === S.tab).length], ['checks', 'Data checks', rows.filter(a => a.group === 'verification').length]];
+    const subs = [['actions', 'Actions', rows.filter(a => a.group !== 'verification').length], ['performance', 'Performance']];
     h += '<div class="cc-seg" role="tablist" aria-label="' + esc(deptLabel(S.tab)) + '">' + subs.map(([k, l, c]) => '<button type="button" role="tab" data-sub="' + k + '" data-fk="sub:' + k + '" aria-selected="' + (S.sub === k) + '">' + t(l) + (c != null ? ' <b>' + n0(c) + '</b>' : '') + '</button>').join('') + '</div>';
     if (S.tab === 'dmcc') return h + dmcc(d);
     if (S.sub === 'performance') h += performance(d);
@@ -512,7 +511,7 @@
     const rows = all.filter(a => (!S.group || a.group === S.group) && matchSev(a) && matchQ(a) && (!S.owner || (S.owner === 'unowned' ? a.unowned : !a.unowned)));
     const size = 25, pages = Math.max(1, Math.ceil(rows.length / size)); if (S.page >= pages) S.page = 0;
     const bar = '<div class="cc-qbar"><div class="cc-chips" role="group" aria-label="' + esc(t('Action queue')) + '"><button type="button" data-group="" data-fk="grp:" aria-pressed="' + !S.group + '">' + t('All') + ' <b>' + n0(all.length) + '</b></button>'
-      + GROUPS.filter(g => g[0] !== 'verification').map(([k, l]) => '<button type="button" data-group="' + k + '" data-fk="grp:' + k + '" aria-pressed="' + (S.group === k) + '">' + t(l) + ' <b>' + n0(counts[k] || 0) + '</b></button>').join('') + '</div>'
+      + CEO_GROUPS.map(([k, l]) => '<button type="button" data-group="' + k + '" data-fk="grp:' + k + '" aria-pressed="' + (S.group === k) + '">' + t(l) + ' <b>' + n0(counts[k] || 0) + '</b></button>').join('') + '</div>'
       + '<div class="cc-qtools"><label><span class="sr-only">' + t('Severity') + '</span><select class="cc-input" data-sev data-fk="sev"><option value="">' + t('All severities') + '</option>' + ['critical', 'overdue', 'due_soon', 'pending'].map(k => '<option value="' + k + '"' + (S.severity === k ? ' selected' : '') + '>' + t(SEV[k]) + '</option>').join('') + '</select></label>'
       + '<label><span class="sr-only">' + t('Owner filter') + '</span><select class="cc-input" data-owner data-fk="owner"><option value="">' + t('Owner') + ': ' + t('Anyone') + '</option><option value="unowned"' + (S.owner === 'unowned' ? ' selected' : '') + '>' + t('Unowned only') + '</option><option value="owned"' + (S.owner === 'owned' ? ' selected' : '') + '>' + t('Has owner') + '</option></select></label>' + searchBox('Search actions') + '</div></div>';
     return panel(t('Actions'), bar + sourceNotes(d) + actionList(rows.slice(S.page * size, (S.page + 1) * size), { dept: 1 }) + (rows.length > size ? pagerHTML(rows.length, size) : '')
@@ -747,6 +746,7 @@
   }
   function apButtons(a, small) {
     const live = apLive();
+    if (!a.actions.length) return '<span class="muted">' + esc(t('Waiting for the CEO')) + '</span>';
     return a.actions.map(x => { const k = x.toLowerCase(), cls = /approv|accept/.test(k) ? 'ap-approve' : /reject/.test(k) ? 'ap-reject' : /hold/.test(k) ? 'ap-hold' : '';
       return '<button class="cc-btn ' + (small ? 'sm ' : '') + cls + '" data-fk="apaction:' + esc(a.key) + ':' + esc(x) + '" data-apact="' + esc(a.key) + '" data-apaction="' + esc(x) + '"' + (live ? '' : ' disabled title="' + esc(t('Checking the latest status…')) + '"') + '>' + esc(t(x)) + '</button>'; }).join('');
   }
@@ -918,7 +918,7 @@
   /* ───────── Events ───────── */
   function switchTab(k) {
     if (k === S.tab) return; S.tab = k; S.page = 0; S.queueAll = false; S.allRows = null; S.group = ''; S.severity = ''; S.owner = '';
-    if (k !== 'overview' && !['actions', 'performance', 'upcoming', 'checks'].includes(S.sub)) S.sub = 'actions';
+    if (k !== 'overview' && !['actions', 'performance'].includes(S.sub)) S.sub = 'actions';
     UI.pop = null; persist(); load();
   }
   function applyScope() { S.page = 0; S.queueAll = false; S.allRows = null; UI.pop = null; UI.cal = null; persist(); load(); }

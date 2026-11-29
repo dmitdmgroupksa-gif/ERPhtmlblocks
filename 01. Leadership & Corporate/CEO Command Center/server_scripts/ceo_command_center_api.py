@@ -428,31 +428,58 @@ def bundle_rows(rows, src, dt, dept, group, sev, title, reason, list_filters, ol
 WF_STATE = {"decision_states": 0, "pending_states": 0, "workflows": 0}
 
 
-# CEO inbox is stage-specific: other roles held by the CEO must not widen it.
+# The CEO panel shows the CEO's queue to every viewer (CEO, IT, delegated viewers): a document belongs to it when it waits at
+#  - a step the CEO role approves, or
+#  - the last approval step of a workflow held by the Final Approver role (the next state is approved / accepted / completed), or
+#  - a step named after the CEO ("Review With CEO", "Approval Pending With CEO"), whatever role the ERP puts on it,
+# plus On-Hold steps those roles resume. Other roles held by the viewer never widen it. Decision buttons appear only for
+# transitions the viewer's own roles allow; everyone else sees the item read-only.
 CEO_APPROVAL_ROLES = ["CEO"]
+CEO_FINAL_ROLES = ["Final Approver"]
 CEO_DECISION_ACTIONS = ["approve", "first approve", "final approval", "accept"]
+CEO_STAGE_CACHE = {}
+
+
+def is_done_state(state):
+    low = (state or "").lower()
+    for p in DONE_PREFIXES:
+        if low.startswith(p):
+            return True
+    return False
 
 
 def ceo_stage_transitions(workflow_name, state):
-    """Return only CEO approval transitions from the document's CURRENT state."""
-    transitions = frappe.get_all("Workflow Transition", filters={
-        "parenttype": "Workflow", "parent": workflow_name, "state": state,
-        "allowed": ["in", CEO_APPROVAL_ROLES]},
-        fields=["action", "next_state", "allow_self_approval", "condition"],
-        limit_page_length=100)
-    return [t for t in transitions if (t.action or "").strip().lower() in CEO_DECISION_ACTIONS
-            and t.next_state != state]
+    """All transitions out of `state` that make it a CEO step (see above), plus the other actions those roles have there."""
+    ck = workflow_name + "::" + (state or "")
+    if ck in CEO_STAGE_CACHE:
+        return CEO_STAGE_CACHE[ck]
+    rows = frappe.get_all("Workflow Transition", filters={"parenttype": "Workflow", "parent": workflow_name, "state": state},
+                          fields=["action", "next_state", "allowed", "allow_self_approval", "condition"], limit_page_length=100)
+    named = "ceo" in (state or "").lower()
+    roles = []
+    for t in rows:
+        a = (t.action or "").strip().lower()
+        if t.next_state == state or a in ["cancel", "submit"]:
+            continue
+        if t.allowed in CEO_APPROVAL_ROLES and (a in CEO_DECISION_ACTIONS or a == "resume"):
+            roles.append(t.allowed)
+        elif t.allowed in CEO_FINAL_ROLES and ((a in CEO_DECISION_ACTIONS and is_done_state(t.next_state)) or a == "resume"):
+            roles.append(t.allowed)
+        elif named and a in CEO_DECISION_ACTIONS:
+            roles.append(t.allowed)
+    out = [t for t in rows if t.allowed in roles and t.next_state != state and (t.action or "").strip().lower() not in ["cancel", "submit"]]
+    CEO_STAGE_CACHE[ck] = out
+    return out
 
 
 def ceo_stage_policy(workflow_name, state, owner):
-    if "CEO" not in user_roles:
-        return None
+    """None when the step is not the CEO's; otherwise the viewer's own permitted actions there (possibly none: read-only)."""
     transitions = ceo_stage_transitions(workflow_name, state)
-    eligible = [t for t in transitions if owner != user or t.allow_self_approval]
-    if not eligible:
+    if not transitions:
         return None
-    return {"mine": sorted(list(set(t.action for t in eligible))), "others": [],
-            "self_ok": True, "conditional": any(bool(t.condition) for t in eligible)}
+    mine = [t for t in transitions if t.allowed in user_roles and (owner != user or t.allow_self_approval)]
+    return {"mine": sorted(list(set(t.action for t in mine))), "others": sorted(list(set(t.allowed for t in transitions))),
+            "self_ok": True, "conditional": any(bool(t.condition) for t in mine)}
 
 
 def workflow_pending():
@@ -537,55 +564,32 @@ def src_workflows():
             problems.append(dt + " (" + st + ")")
             continue
         WF_STATE["pending_states"] = WF_STATE["pending_states"] + len(pending)
-        stalled = {}
         for r in rows:
-            p = pending.get(r.wf_state)
+            if not pending.get(r.wf_state):
+                continue
+            p = ceo_stage_policy(w["workflow"], r.wf_state, r.owner)
             if not p:
                 continue
             amt = frappe.utils.flt(r.get("wf_amount")) if amount_f else None
             cur = company_currency.get(r.get("company")) if (amount_f and has_co and dt not in WF_AMOUNT_NO_CURRENCY) else None
             title = (str(r.get("wf_title") or "")[:140] or r.name)
-            if "CEO" in user_roles:
-                p = ceo_stage_policy(w["workflow"], r.wf_state, r.owner)
-            if p and p["mine"] and not (r.owner == user and not p["self_ok"]):
-                WF_STATE["decision_states"] = WF_STATE["decision_states"] + 1
-                acts = sorted(list(set(p["mine"])))
+            WF_STATE["decision_states"] = WF_STATE["decision_states"] + 1
+            acts = p["mine"]
+            if acts:
                 reason = "Waiting at '" + r.wf_state + "'. Your permitted actions: " + ", ".join(acts) + "."
                 if p["conditional"]:
                     reason = reason + " A transition condition applies; the ERP form makes the final check."
-                sev = "pending"
-                age = days_between(today, dstr(r.modified))
-                if age is not None and age > POLICY["stale_days"]:
-                    sev = "overdue"
-                act("workflow", dt, r.name, "decision", dept, "decision", sev, title, reason,
-                    owner=user_name(user), owner_basis="Your workflow role", due=None, due_basis="No due date; age since last change",
-                    amount=amt, currency=cur, amount_basis=(("Currency not recorded · " if dt in WF_AMOUNT_NO_CURRENCY else "Company currency · ") + amount_f) if amount_f else "",
-                    company_name=r.get("company"), status=r.wf_state, age_from=r.modified,
-                    extra={"actions": acts, "self_approval_blocked": 0})
-            elif p["others"]:
-                age = days_between(today, dstr(r.modified))
-                if age is not None and age > POLICY["stale_days"]:
-                    unpacked = owner_of(r)
-                    o = unpacked[0]
-                    ob = unpacked[1]
-                    roles = sorted(list(set(p["others"])))
-                    if not o:
-                        unpacked = " / ".join(roles[:2]) + " (role)", "Workflow role"
-                        o = unpacked[0]
-                        ob = unpacked[1]
-                    row = act("workflow", dt, r.name, "stalled_approval", dept, "followup", "pending", title,
-                              "Pending at '" + r.wf_state + "' for " + str(age) + " days without change. Next action belongs to: " + ", ".join(roles[:4]) + ".",
-                              owner=o, owner_basis=ob, due_basis="No due date; age since last change",
-                              amount=amt, currency=cur, amount_basis=(("Currency not recorded · " if dt in WF_AMOUNT_NO_CURRENCY else "Company currency · ") + amount_f) if amount_f else "",
-                              company_name=r.get("company"), status=r.wf_state, age_from=r.modified)
-                    stalled.setdefault(r.wf_state, []).append(row)
-        for st in stalled:
-            group_rows = stalled[st]
-            if len(group_rows) > POLICY["bundle_limit"]:
-                bundle_rows(group_rows, "workflow", dt, dept, "followup", "pending",
-                            str(len(group_rows)) + " " + dt + " documents stalled at '" + st + "'",
-                            "More than " + str(POLICY["stale_days"]) + " days without change. Open the filtered list to work through them.",
-                            [[sfield, "=", st], ["docstatus", "<", 2]])
+            else:
+                reason = "Waiting at '" + r.wf_state + "' for the CEO (" + ", ".join(p["others"][:3]) + ")."
+            sev = "pending"
+            age = days_between(today, dstr(r.modified))
+            if age is not None and age > POLICY["stale_days"]:
+                sev = "overdue"
+            act("workflow", dt, r.name, "decision", dept, "decision", sev, title, reason,
+                owner=user_name(user) if acts else "CEO", owner_basis="Your workflow role" if acts else "CEO step", due=None, due_basis="No due date; age since last change",
+                amount=amt, currency=cur, amount_basis=(("Currency not recorded · " if dt in WF_AMOUNT_NO_CURRENCY else "Company currency · ") + amount_f) if amount_f else "",
+                company_name=r.get("company"), status=r.wf_state, age_from=r.modified,
+                extra={"actions": acts, "self_approval_blocked": 0})
         if not complete:
             problems.append(dt + " (over 2,000 pending documents; list limited)")
     if problems:
@@ -1641,11 +1645,8 @@ def build_approvals():
         pending = unpacked[2]
         mine = {}
         for st in pending:
-            if "CEO" in user_roles:
-                # Only fetch states with an explicit CEO approval transition.
-                if ceo_stage_transitions(w["workflow"], st):
-                    mine[st] = pending[st]
-            elif pending[st]["mine"]:
+            # Only the CEO's steps, whoever is viewing (see ceo_stage_transitions).
+            if ceo_stage_transitions(w["workflow"], st):
                 mine[st] = pending[st]
         if not mine:
             continue
@@ -1687,10 +1688,10 @@ def build_approvals():
         prime("Employee", ids["Employee"])
         prime("User", ids["User"])
         for r in rows:
-            p = mine.get(r.wf_state)
-            if "CEO" in user_roles and p:
-                p = ceo_stage_policy(w["workflow"], r.wf_state, r.owner)
-            if not p or (r.owner == user and not p["self_ok"]):
+            if not mine.get(r.wf_state):
+                continue
+            p = ceo_stage_policy(w["workflow"], r.wf_state, r.owner)
+            if not p:
                 continue
             items.append(approval_item(dt, pr, r, p, mf))
     items.sort(key=lambda a: (TIER_RANK[a["priority"]], a["days_to_deadline"] if a["days_to_deadline"] is not None else 9999,
@@ -2046,6 +2047,8 @@ def execute(with_perf):
                     "group": "verification", "severity": "verify", "title": c["label"], "reason": c["detail"], "owner": "", "owner_basis": "unassigned", "unowned": 0,
                     "due": "", "due_basis": "", "overdue_days": None, "age_days": None, "amount": None, "currency": None, "amount_basis": "",
                     "company": "", "status": "Data check", "list": c["list"], "bundle": c["count"] or 0, "extra": {"count": c["count"]}})
+    # CEO panel scope: the CEO's decisions and critical items. A failed approvals source stays visible so the queue is never silently empty.
+    out = [a for a in out if a["group"] == "decision" or a["severity"] == "critical" or (a["group"] == "verification" and a["source"] == "workflow")]
     out.sort(key=lambda a: (GROUP_RANK[a["group"]], SEV_RANK[a["severity"]], -(a["overdue_days"] or 0), a["due"] or "9999", -(a["age_days"] or 0)))
     return out
 
@@ -2155,7 +2158,7 @@ else:
         respond({"total": len(sel), "page": page, "page_size": size, "rows": page_of(sel, page, size)})
     else:
         UPCOMING.sort(key=lambda u: (u["date"], u["title"]))
-        payload = {"totals": total, "matrix": matrix, "upcoming": UPCOMING[:200], "upcoming_total": len(UPCOMING), "sources": SOURCES,
+        payload = {"totals": total, "matrix": matrix, "upcoming": [], "upcoming_total": 0, "sources": SOURCES,
                    "indicators": INDICATORS, "performance": PERFORMANCE, "workflow": WF_STATE}
         if action == "overview":
             top = {}

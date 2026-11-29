@@ -5,6 +5,8 @@
 const path = require('path'), fs = require('fs'), assert = require('assert/strict');
 let chromium; try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('../../../.local/audit/node_modules/playwright')); }
 const fx = require('./ceo-fixture.cjs');
+/* The CEO panel's API sends only the CEO's decisions and critical escalations (no routine follow-ups): the fixture's follow-up rows play escalations here. */
+fx.ROWS.forEach(a => { if (a.group === 'followup') a.group = 'escalation'; });
 const base = path.resolve(__dirname, '../../../01. Leadership & Corporate/CEO Command Center') + '/';
 const SHOTS = process.env.CEO_SHOTS || path.resolve(__dirname, '../../../.local/qa/ceo');
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
@@ -60,7 +62,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
   await idle();
   assert.equal(await $('.cc-tabs [role=tab]').count(), 12); ok('12 tabs (overview, approvals, 10 departments)');
   const kv = async i => (await $('.cc-kpis > .cc-kpi').nth(i).locator('.cc-kpi-v').innerText()).trim();
-  assert.equal(await kv(1), String(sum.critical)); assert.equal(await kv(2), String(sum.overdue)); assert.equal(await kv(4), String(sum.unowned)); ok('critical / overdue / unowned cards = fixture (' + [sum.critical, sum.overdue, sum.unowned].join(' / ') + ')');
+  assert.equal(await kv(1), String(sum.critical)); assert.equal(await kv(2), String(sum.overdue)); assert.equal(await $('.cc-kpis > .cc-kpi').count(), 3); ok('critical / overdue cards = fixture (' + [sum.critical, sum.overdue].join(' / ') + '); no due-soon or unowned cards on the CEO panel');
   await page.waitForTimeout(500);
   assert.equal(await kv(0), String(fx.APPROVALS.length)); assert.ok(log.some(l => l[0] === 'approvals'), 'approvals prefetched after the overview'); ok('decisions card uses the prefetched approvals inbox (' + fx.APPROVALS.length + ')');
   const bx = async s => (await $(s).first().boundingBox());
@@ -68,7 +70,8 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
   assert.ok(la.x > rf.x && rf.x > fi.x && fi.x > pr.x && pr.x > pe.x); ok('toolbar order right→left: language, refresh, filters, period, decisions');
   await $('.cc-row').first().click(); await $('.cc-drawer').waitFor(); assert((await $('.cc-drawer').innerText()).includes('Approve, Reject'));
   await page.keyboard.press('Escape'); assert.equal(await $('.cc-drawer').count(), 0); ok('row opens the evidence drawer; Escape closes it');
-  await $('[data-group="followup"]').click(); assert.ok((await $('.cc-rows').innerText()).length > 50); ok('queue groups switch');
+  assert.deepEqual(await $('.cc-queue [data-group]').evaluateAll(b => b.map(x => x.dataset.group)), ['decision', 'escalation']); await $('[data-group="escalation"]').click(); assert.ok((await $('.cc-rows').innerText()).length > 50); ok('queue offers only CEO decisions and escalations; groups switch');
+  assert.equal(await $('.cc-upc').count(), 0); ok('no upcoming-commitments panel on the CEO overview');
   assert((await $('.cc-matrix').innerText()).includes('1 source unavailable'), 'restricted source flagged in matrix'); ok('matrix flags restricted sources');
   await $('[data-att="overdue"]').click(); assert.ok(await $('.cc-row .cc-pill.overdue, .cc-row .cc-pill.critical').count() > 0); await $('[data-att="overdue"]').click(); ok('attention cards filter the queue');
   await shot(page, 'overview-en-1440');
@@ -101,9 +104,9 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
   await $('.cc-tabs [data-tab=finance]').click(); await $('.cc-dept-head').waitFor(); await idle();
   assert.equal(await $('.cc-rows .cc-row').count(), Math.min(25, rows.filter(a => a.dept === 'finance' && a.group !== 'verification').length)); ok('finance actions page = fixture rows');
   await $('.cc-seg [data-sub=performance]').click(); assert((await $('.cc-view').innerText()).includes('Overdue share'));
-  await $('.cc-seg [data-sub=checks]').click(); await $('.cc-seg [data-sub=actions]').click(); ok('department sections render');
+  assert.deepEqual(await $('.cc-seg [data-sub]').evaluateAll(b => b.map(x => x.dataset.sub)), ['actions', 'performance']); await $('.cc-seg [data-sub=actions]').click(); ok('department sections render (actions, performance)');
   await shot(page, 'finance-en-1440');
-  await $('.cc-tabs [data-tab=it]').click(); await idle(); await $('.cc-seg [data-sub=checks]').click(); assert((await $('.cc-view').innerText()).includes('Permission restricted')); ok('restricted source shown, not zero');
+  await $('.cc-tabs [data-tab=it]').click(); await idle(); assert((await $('.cc-view').innerText()).includes('Permission restricted')); ok('restricted source shown, not zero');
   await $('.cc-tabs [data-tab=dmcc]').click(); await idle(); assert((await $('.cc-view').innerText()).includes('Not configured')); ok('DMCC not configured state');
   await $('.cc-tabs [data-tab=dmcc]').focus(); await page.keyboard.press('ArrowLeft'); await idle(); assert.equal(await $('#cc-tab-legal').getAttribute('aria-selected'), 'true'); ok('arrow keys move between tabs');
 
@@ -173,7 +176,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
   page.ctl.fail = a => a === 'overview'; await $('[data-fk="refresh"]').click(); await page.waitForTimeout(300);
   assert.match(await $('.cc-sheet').innerText(), /Could not refresh: .*Server busy/); assert.ok(await $('.cc-kpis').count()); ok('failed refresh keeps the last data and shows the error');
   page.ctl.fail = null;
-  await $('[data-group="followup"]').click(); await $('[data-action="view-all"]').click(); await idle();
+  await $('[data-group="escalation"]').click(); await $('[data-action="view-all"]').click(); await idle();
   page.ctl.delay = (a, q) => a === 'actions' ? (q.get('q') === 'Najd' ? 900 : 50) : 0;
   await $('[data-search]').fill('Najd');
   await page.waitForFunction(() => document.querySelector('#t').shadowRoot.querySelector('.cc-dim'));
