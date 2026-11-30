@@ -112,11 +112,11 @@ def s_mr():
 
 def s_ar():
     rows = frappe.db.sql("""select
-        sum(case when datediff(%(t)s, due_date) <= 0 then outstanding_amount * conversion_rate else 0 end) as b0,
-        sum(case when datediff(%(t)s, due_date) between 1 and 30 then outstanding_amount * conversion_rate else 0 end) as b1,
-        sum(case when datediff(%(t)s, due_date) between 31 and 60 then outstanding_amount * conversion_rate else 0 end) as b2,
-        sum(case when datediff(%(t)s, due_date) between 61 and 90 then outstanding_amount * conversion_rate else 0 end) as b3,
-        sum(case when datediff(%(t)s, due_date) > 90 then outstanding_amount * conversion_rate else 0 end) as b4
+        sum(case when datediff(%(t)s, due_date) <= 0 then (case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end) else 0 end) as b0,
+        sum(case when datediff(%(t)s, due_date) between 1 and 30 then (case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end) else 0 end) as b1,
+        sum(case when datediff(%(t)s, due_date) between 31 and 60 then (case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end) else 0 end) as b2,
+        sum(case when datediff(%(t)s, due_date) between 61 and 90 then (case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end) else 0 end) as b3,
+        sum(case when datediff(%(t)s, due_date) > 90 then (case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end) else 0 end) as b4
         from `tabSales Invoice` where docstatus = 1 and outstanding_amount > 0""", P, as_dict=True)
     r = rows[0] if rows else {}
     series("ar_age", "cats", "SAR", ["Not due", "1–30", "31–60", "61–90", "90+"],

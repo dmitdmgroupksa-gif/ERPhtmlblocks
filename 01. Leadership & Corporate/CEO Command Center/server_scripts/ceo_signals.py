@@ -1,0 +1,618 @@
+# Server Script · type API · method: ceo_signals        (CEO Command Centre v2 · "Signals" tab)
+# Rule-based (no AI) risks, opportunities, anomalies and recommendations. Every signal stores the rule and the actual
+# numbers behind it in "explanation", so the CEO can see why it fired.
+#   action=list        signals to show (Open / Seen, plus Actioned / Dismissed in the last 30 days); recalculates first
+#                      when the last run is older than CFG["stale_hours"]
+#   action=refresh     recalculate now
+#   action=set_status  name, status (Open / Seen / Actioned / Dismissed), note
+# Storage: DocType "CEO Signal" (one row per signal_key = rule + subject). A signal not produced by a run is marked
+# Resolved; a Dismissed one stays dismissed while the rule keeps producing it. Run bookkeeping: signal_key "system::run".
+# Access: CFG["roles"] (or info@, the CEO's account). Reads use frappe.db.sql (company-wide figures for the CEO).
+# Balances: outstanding_amount is in the party account currency; it is converted only when that is not SAR (all companies are SAR).
+# Sandbox rules (live Server Script): no tuple unpacking, no augmented assignment, no attributes starting with "_".
+
+CFG = {
+    "roles": ["CEO", "System Manager", "Finance Manager", "CEO Command Center Viewer"],
+    "users": ["info@dmgroupksa.com"],
+    "stale_hours": 12,
+    "yearly_target": 250000000,
+}
+U = frappe.utils
+user = frappe.session.user
+roles = [r.role for r in frappe.get_all("Has Role", filters={"parent": user, "parenttype": "User"}, fields=["role"])]
+if user == "Guest" or (user not in CFG["users"] and len([r for r in roles if r in CFG["roles"]]) == 0):
+    frappe.throw("CEO signals are restricted to the CEO's team.", title="Not Permitted")
+fd = frappe.form_dict
+action = fd.get("action") or "list"
+if action not in ["list", "refresh", "set_status"]:
+    frappe.throw("Unsupported action.")
+
+now = U.now_datetime()
+today = U.getdate(U.nowdate())
+T = str(today)
+EMIT = []
+ERRS = {}
+
+
+def d(n):
+    return str(U.add_days(today, n))
+
+
+def sql(q, p=None):
+    return frappe.db.sql(q, p or {}, as_dict=True)
+
+
+def num(v):
+    return U.flt(v)
+
+
+def sar(v):
+    v = num(v)
+    a = abs(v)
+    if a >= 1000000:
+        return "SAR " + str(round(v / 1000000.0, 2)) + "M"
+    if a >= 10000:
+        return "SAR " + str(round(v / 1000.0, 1)) + "K"
+    return "SAR " + str(int(round(v)))
+
+
+def clamp(v):
+    return max(0.0, min(100.0, round(num(v), 1)))
+
+
+def emit(key, kind, rule, dept, title, why, score, action_hint="", owner="", dt=None, name=None, value=None, baseline=None, company=None):
+    EMIT.append({"signal_key": (rule + "::" + str(key))[:140], "kind": kind, "rule": rule, "department": dept, "title": title[:140],
+                 "explanation": why, "score": clamp(score), "action_hint": action_hint, "owner_hint": (owner or "")[:140],
+                 "subject_doctype": dt, "subject_name": name, "value": value, "baseline": baseline, "company": company})
+
+
+def safe(rule, fn):
+    try:
+        fn()
+    except Exception as e:
+        ERRS[rule] = str(e)[:300] or "failed"
+
+
+SP_OF = {}
+
+
+def sales_people():
+    for r in sql("select name, custom_sales_person as sp from `tabCustomer` where ifnull(custom_sales_person, '') != ''"):
+        SP_OF[r.name] = r.sp
+
+
+# ------------------------------------------------------------------ risks
+def r_target_pace():
+    elapsed = today.day - 1
+    if elapsed < 5:
+        return
+    mf = str(U.get_first_day(today))
+    dim = U.get_last_day(today).day
+    mtd = num(sql("select sum(base_net_total) v from `tabSales Invoice` where docstatus=1 and posting_date between %(f)s and %(t)s", {"f": mf, "t": d(-1)})[0].v)
+    proj = mtd / elapsed * dim
+    target = CFG["yearly_target"] / 12.0
+    if proj < 0.9 * target:
+        emit("company", "Risk", "target_pace", "sales", "Sales on pace for " + str(int(round(100 * proj / target))) + "% of this month's target",
+             "Month to date " + sar(mtd) + " over " + str(elapsed) + " full days → projected " + sar(proj) + " for " + str(dim) + " days, against the company target of " + sar(target) + " a month (250M a year).",
+             100 * (1 - proj / target), "Review the location plan and the largest open quotations with the sales heads.", "Sales management", value=proj, baseline=target)
+    locs = sql("""select sp.location loc, sum(si.base_net_total * st.allocated_percentage / 100) v
+        from `tabSales Invoice` si join `tabSales Team` st on st.parent = si.name and st.parenttype = 'Sales Invoice'
+        join `tabSales Person` sp on sp.name = st.sales_person
+        where si.docstatus = 1 and si.posting_date between %(f)s and %(t)s group by sp.location""", {"f": mf, "t": d(-1)})
+    tg = sql("select location loc, sum(custom__sales_monthly_target) t from `tabSales Person` where is_group = 0 group by location")
+    have = {}
+    for r in locs:
+        have[r.loc or ""] = num(r.v)
+    for r in tg:
+        t = num(r.t)
+        if not r.loc or t <= 0:
+            continue
+        p = have.get(r.loc, 0) / elapsed * dim
+        if p < 0.8 * t:
+            emit(r.loc, "Risk", "location_pace", "sales", r.loc + ": on pace for " + str(int(round(100 * p / t))) + "% of its monthly target",
+                 "Sales so far " + sar(have.get(r.loc, 0)) + " → projected " + sar(p) + " against the location target " + sar(t) + " (sum of its salespeople's monthly targets).",
+                 100 * (1 - p / t) * 0.8, "Ask the " + r.loc + " sales head for the recovery plan this week.", r.loc, value=p, baseline=t)
+
+
+AR = []
+
+
+def load_ar():
+    rows = sql("""select customer, max(customer_name) cname, company,
+        sum((case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end)) outst,
+        sum(case when due_date < %(t)s then (case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end) else 0 end) overdue,
+        sum(case when datediff(%(t)s, due_date) > 90 then (case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end) else 0 end) over90,
+        sum(case when datediff(%(t)s, due_date) > 30 then (case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end) else 0 end) over30,
+        min(case when due_date < %(t)s then due_date end) oldest
+        from `tabSales Invoice` where docstatus = 1 and outstanding_amount > 0 group by customer, company""", {"t": T})
+    for r in rows:
+        r.oldest_days = U.date_diff(T, r.oldest) if r.oldest else 0
+        r.sp = SP_OF.get(r.customer, "")
+        AR.append(r)
+
+
+def r_customer_risk():
+    risky = [r for r in AR if num(r.overdue) >= 100000 and r.oldest_days >= 90]
+    for r in risky:
+        r.score = min(60, num(r.overdue) / 1000000.0 * 30) + min(40, r.oldest_days / 365.0 * 40)
+    risky = sorted(risky, key=lambda x: -x.score)[:15]
+    for r in risky:
+        emit(r.customer + "|" + r.company, "Risk", "customer_payment_risk", "finance", (r.cname or r.customer) + ": " + sar(r.overdue) + " overdue, oldest " + str(r.oldest_days) + " days",
+             "Outstanding " + sar(r.outst) + ", of which " + sar(r.overdue) + " is past due and " + sar(r.over90) + " is more than 90 days past due. Score = overdue size (up to 60) + age of the oldest overdue invoice (up to 40).",
+             r.score, "Agree a payment plan; consider a credit hold if nothing is received within 14 days.", r.sp, "Customer", r.customer, num(r.overdue), None, r.company)
+
+
+def r_cash():
+    bal = num(sql("""select sum(g.debit - g.credit) v from `tabGL Entry` g join `tabAccount` a on a.name = g.account
+        where a.account_type in ('Bank', 'Cash') and g.is_cancelled = 0""")[0].v)
+    ar_due = num(sql("select sum((case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end)) v from `tabSales Invoice` where docstatus=1 and outstanding_amount > 0 and due_date <= %(h)s", {"h": d(91)})[0].v)
+    rec = num(sql("select sum(base_received_amount) v from `tabPayment Entry` where docstatus=1 and payment_type='Receive' and posting_date between %(f)s and %(t)s", {"f": d(-90), "t": T})[0].v)
+    sal = num(sql("select sum(base_grand_total) v from `tabSales Invoice` where docstatus=1 and posting_date between %(f)s and %(t)s", {"f": d(-90), "t": T})[0].v)
+    ratio = max(0.3, min(1.0, rec / sal)) if sal else 0.5
+    ap_due = num(sql("select sum((case when party_account_currency = 'SAR' then outstanding_amount else outstanding_amount * conversion_rate end)) v from `tabPurchase Invoice` where docstatus=1 and outstanding_amount > 0 and due_date <= %(h)s", {"h": d(91)})[0].v)
+    pay3 = num(sql("select sum(base_net_pay) v from `tabSalary Slip` where docstatus=1 and posting_date between %(f)s and %(t)s", {"f": str(U.add_months(U.get_first_day(today), -3)), "t": d(-1 - today.day + 1)})[0].v)
+    pay_m = pay3 / 3.0
+    proj = bal + ar_due * ratio - ap_due - 3 * pay_m
+    why = ("Cash & bank now " + sar(bal) + " + receivables due in 13 weeks " + sar(ar_due) + " × collection rate " + str(int(round(ratio * 100))) + "% (receipts ÷ invoiced, last 90 days) − supplier invoices due " + sar(ap_due)
+           + " − 3 months of payroll " + sar(3 * pay_m) + " = " + sar(proj) + " projected in 13 weeks.")
+    if proj < pay_m:
+        emit("13w", "Risk", "cash_outlook", "finance", "Cash outlook: " + sar(proj) + " in 13 weeks" + (" (shortfall)" if proj < 0 else " (under one month of payroll)"), why,
+             90 if proj < 0 else 60, "Prioritise collections from the largest overdue customers and phase supplier payments.", "Finance Manager", value=proj, baseline=pay_m)
+
+
+def r_supplier_delay():
+    rows = sql("""select po.supplier, max(po.supplier_name) sname, count(distinct po.name) orders,
+        sum(poi.base_net_amount * (poi.qty - poi.received_qty) / poi.qty) late_value, min(poi.schedule_date) oldest
+        from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
+        where po.docstatus = 1 and po.status not in ('Closed', 'Completed', 'On Hold') and poi.qty > poi.received_qty and poi.qty > 0 and poi.schedule_date < %(t)s
+        group by po.supplier having late_value >= 100000 order by late_value desc limit 10""", {"t": T})
+    for r in rows:
+        days = U.date_diff(T, r.oldest)
+        emit(r.supplier, "Risk", "supplier_delay", "procurement", (r.sname or r.supplier) + ": " + sar(r.late_value) + " not received after the required date",
+             str(r.orders) + " open purchase orders have quantities past their required date; the oldest is " + str(days) + " days late. Value = undelivered share of each line.",
+             min(60, num(r.late_value) / 2000000.0 * 60) + min(40, days / 180.0 * 40), "Ask procurement for confirmed delivery dates or alternative suppliers.", "Procurement", "Supplier", r.supplier, num(r.late_value))
+
+
+REORDER = []
+
+
+def r_stockout():
+    out = sql("""select item_code, sum(-actual_qty) q, sum(-stock_value_difference) v from `tabStock Ledger Entry`
+        where is_cancelled = 0 and actual_qty < 0 and voucher_type in ('Delivery Note', 'Sales Invoice') and posting_date >= %(f)s
+        group by item_code""", {"f": d(-90)})
+    bins = {}
+    for b in sql("select item_code, sum(actual_qty) a, sum(ordered_qty) o from `tabBin` group by item_code"):
+        bins[b.item_code] = b
+    cands = []
+    for r in out:
+        q = num(r.q)
+        if q <= 0:
+            continue
+        daily = q / 90.0
+        monthly_value = num(r.v) / 3.0
+        if monthly_value < 20000:
+            continue
+        b = bins.get(r.item_code)
+        have = (num(b.a) + num(b.o)) if b else 0
+        cover = have / daily
+        if cover < 14:
+            cands.append({"item": r.item_code, "daily": daily, "cover": cover, "mv": monthly_value, "have": have, "unit": num(r.v) / q})
+    cands = sorted(cands, key=lambda x: -x["mv"])[:15]
+    names = {}
+    if cands:
+        for i in sql("select name, item_name, stock_uom from `tabItem` where name in %(n)s", {"n": [c["item"] for c in cands]}):
+            names[i.name] = {"item_name": i.item_name or i.name, "stock_uom": i.stock_uom or ""}
+    for c in cands:
+        it = names.get(c["item"]) or {"item_name": c["item"], "stock_uom": ""}
+        need = max(0, round(c["daily"] * 37 - c["have"]))
+        REORDER.append(it["item_name"] + " ~" + str(need) + " " + it["stock_uom"])
+        emit(c["item"], "Risk", "stockout", "operations", it["item_name"] + ": " + str(int(c["cover"])) + " days of stock left",
+             "Sold " + str(round(c["daily"], 1)) + " " + it["stock_uom"] + " a day over the last 90 days (delivery notes and invoices); on hand + on order = " + str(round(c["have"], 1)) + ", so cover is " + str(round(c["cover"], 1)) + " days. Monthly sales value " + sar(c["mv"]) + ".",
+             min(100, (14 - c["cover"]) / 14.0 * 60 + min(40, c["mv"] / 500000.0 * 40)), "Order about " + str(need) + " " + it["stock_uom"] + " (30 days lead time + 7 days safety − on hand − on order).", "Purchasing", "Item", c["item"], c["cover"], 14)
+
+
+def r_slump():
+    start = U.add_days(today, -((today.weekday() + 1) % 7) - 112)
+    rows = sql("""select st.sales_person sp, si.posting_date dt, sum(si.base_net_total * st.allocated_percentage / 100) v
+        from `tabSales Invoice` si join `tabSales Team` st on st.parent = si.name and st.parenttype = 'Sales Invoice'
+        where si.docstatus = 1 and si.posting_date >= %(f)s and si.posting_date < %(t)s group by st.sales_person, si.posting_date""",
+               {"f": str(start), "t": str(U.add_days(start, 112))})
+    per = {}
+    for r in rows:
+        w = int(U.date_diff(r.dt, start) / 7)
+        if r.sp not in per:
+            per[r.sp] = [0.0] * 16
+        per[r.sp][w] = per[r.sp][w] + num(r.v)
+    for sp in per:
+        wk = per[sp]
+        base = sum(wk[:12]) / 12.0
+        recent = sum(wk[12:]) / 4.0
+        if base >= 30000 and recent < 0.6 * base:
+            emit(sp, "Risk", "salesperson_slump", "sales", sp + ": sales down " + str(int(round(100 * (1 - recent / base)))) + "% vs their normal",
+                 "Average of the last 4 full weeks " + sar(recent) + " a week against " + sar(base) + " a week over the 12 weeks before (own invoiced share via Sales Team).",
+                 min(100, (1 - recent / base) * 100 * 0.7 + min(30, base / 200000.0 * 30)), "Check pipeline and customer issues with " + sp + ".", sp, value=recent, baseline=base)
+
+
+# ------------------------------------------------------------------ opportunities
+def o_dormant():
+    rows = sql("""select customer, max(customer_name) cname, count(name) n, sum(base_net_total) v, max(posting_date) last,
+        count(distinct date_format(posting_date, '%%Y-%%m')) months
+        from `tabSales Invoice` where docstatus = 1 and is_return = 0 and posting_date >= %(f)s group by customer""", {"f": d(-425)})
+    c = []
+    for r in rows:
+        gap = 425.0 / max(1, r.n)
+        since = U.date_diff(T, r.last)
+        avg_m = num(r.v) / 14.0
+        if r.months >= 5 and avg_m >= 20000 and since > max(45, 2 * gap):
+            r.since = since
+            r.avg_m = avg_m
+            r.gap = gap
+            c.append(r)
+    for r in sorted(c, key=lambda x: -x.avg_m)[:15]:
+        emit(r.customer, "Opportunity", "dormant_customer", "sales", (r.cname or r.customer) + ": no order for " + str(r.since) + " days",
+             "Bought in " + str(r.months) + " of the last 14 months (about " + sar(r.avg_m) + " a month, " + str(r.n) + " invoices, usually every " + str(int(r.gap)) + " days); last invoice " + str(r.last) + ".",
+             min(100, r.avg_m / 200000.0 * 60 + min(40, r.since / 180.0 * 40)), "Salesperson visit or call to win the customer back.", SP_OF.get(r.customer, ""), "Customer", r.customer, r.avg_m)
+
+
+def o_quotes():
+    q = sql("""select name, party_name, customer_name, base_net_total, valid_till, owner from `tabQuotation`
+        where docstatus = 1 and status in ('Open', 'Replied') and quotation_to = 'Customer' and valid_till between %(t)s and %(h)s and base_net_total >= 50000""", {"t": T, "h": d(7)})
+    if not q:
+        return
+    conv = {}
+    for r in sql("""select party_name, sum(case when status in ('Ordered', 'Partially Ordered') then 1 else 0 end) won, count(*) n from `tabQuotation`
+        where docstatus = 1 and transaction_date >= %(f)s and quotation_to = 'Customer' group by party_name""", {"f": d(-365)}):
+        conv[r.party_name] = r
+    for r in q:
+        c = conv.get(r.party_name)
+        rate = (num(c.won) / c.n) if c and c.n else 0
+        if rate < 0.3 and num(r.base_net_total) < 200000:
+            continue
+        emit(r.name, "Opportunity", "quote_to_chase", "sales", (r.customer_name or r.party_name) + ": " + sar(r.base_net_total) + " quotation expires " + str(r.valid_till),
+             "This customer turned " + str(int(round(rate * 100))) + "% of its quotations into orders in the last 12 months" + ((" (" + str(int(c.won)) + " of " + str(c.n) + ")") if c else "") + "; the quotation is still open.",
+             min(100, num(r.base_net_total) / 1000000.0 * 60 + rate * 40), "Follow up before it expires; extend validity if needed.", r.owner, "Quotation", r.name, num(r.base_net_total))
+
+
+MAIN = {"BMD": "Building Materials", "Building Materials": "Building Materials", "CS": "Commercial Steel", "Commercial Steel": "Commercial Steel", "SCF": "Scaffolding", "Scaffolding": "Scaffolding"}
+
+
+def o_cross_sell():
+    rows = sql("""select si.customer, max(si.customer_name) cname, sii.custom_item_department dep, sum(sii.base_net_amount) v
+        from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+        where si.docstatus = 1 and si.is_return = 0 and si.posting_date >= %(f)s group by si.customer, sii.custom_item_department""", {"f": d(-365)})
+    per = {}
+    for r in rows:
+        if r.customer not in per:
+            per[r.customer] = {"name": r.cname, "tot": 0.0, "main": {}}
+        p = per[r.customer]
+        p["tot"] = p["tot"] + num(r.v)
+        m = MAIN.get(r.dep or "")
+        if m:
+            p["main"][m] = p["main"].get(m, 0) + num(r.v)
+    out = []
+    for cu in per:
+        p = per[cu]
+        if p["tot"] < 300000:
+            continue
+        top = sorted([[k, p["main"][k]] for k in p["main"]], key=lambda x: -x[1])
+        if not top or top[0][1] < 0.8 * p["tot"]:
+            continue
+        missing = [k for k in ["Building Materials", "Commercial Steel", "Scaffolding"] if p["main"].get(k, 0) < 0.01 * p["tot"]]
+        if missing:
+            out.append([cu, p, top[0][0], missing])
+    for x in sorted(out, key=lambda y: -y[1]["tot"])[:10]:
+        emit(x[0], "Opportunity", "cross_sell", "sales", (x[1]["name"] or x[0]) + ": buys " + x[2] + " only — offer " + " / ".join(x[3]),
+             "Last 12 months " + sar(x[1]["tot"]) + ", at least 80% in " + x[2] + " and under 1% in " + ", ".join(x[3]) + " (item department on invoice lines).",
+             min(100, x[1]["tot"] / 3000000.0 * 100), "Introduce the other divisions' products through the account salesperson.", SP_OF.get(x[0], ""), "Customer", x[0], x[1]["tot"])
+
+
+def o_credit():
+    lim = sql("select parent customer, company, credit_limit from `tabCustomer Credit Limit` where credit_limit > 0 and parenttype = 'Customer'")
+    arx = {}
+    for r in AR:
+        arx[r.customer + "|" + r.company] = r
+    c = []
+    for l in lim:
+        a = arx.get(l.customer + "|" + l.company)
+        if not a:
+            continue
+        use = num(a.outst) / num(l.credit_limit)
+        if use >= 0.85 and num(a.over30) <= 0:
+            c.append([l, a, use])
+    for x in sorted(c, key=lambda y: -num(y[1].outst))[:10]:
+        emit(x[0].customer + "|" + x[0].company, "Opportunity", "credit_increase", "finance", (x[1].cname or x[0].customer) + ": using " + str(int(round(x[2] * 100))) + "% of the credit limit, nothing 30+ days late",
+             "Outstanding " + sar(x[1].outst) + " against a limit of " + sar(x[0].credit_limit) + " with " + x[0].company + "; no invoice is more than 30 days past due.",
+             min(100, num(x[1].outst) / 2000000.0 * 60 + 40), "Consider raising the limit so orders are not blocked.", "Credit Controller", "Customer", x[0].customer, num(x[1].outst), num(x[0].credit_limit), x[0].company)
+
+
+def o_old_stock():
+    last = {}
+    for r in sql("select item_code, max(posting_date) last from `tabStock Ledger Entry` where is_cancelled = 0 and actual_qty < 0 and posting_date >= %(f)s group by item_code", {"f": d(-400)}):
+        last[r.item_code] = r.last
+    rows = sql("select b.item_code, sum(b.stock_value) v, sum(b.actual_qty) q, max(i.item_name) iname, max(i.stock_uom) uom from `tabBin` b join `tabItem` i on i.name = b.item_code where b.actual_qty > 0 group by b.item_code having v >= 20000")
+    c = []
+    for r in rows:
+        l = last.get(r.item_code)
+        if (not l) or U.date_diff(T, l) > 180:
+            r.since = U.date_diff(T, l) if l else None
+            c.append(r)
+    for r in sorted(c, key=lambda x: -num(x.v))[:15]:
+        emit(r.item_code, "Opportunity", "slow_stock", "operations", (r.iname or r.item_code) + ": " + sar(r.v) + " in stock, " + ("no issue for " + str(r.since) + " days" if r.since else "no issue in over a year"),
+             str(round(num(r.q), 1)) + " " + (r.uom or "") + " on hand worth " + sar(r.v) + "; last stock issue " + (str(last.get(r.item_code)) if last.get(r.item_code) else "before " + d(-400)) + ".",
+             min(100, num(r.v) / 500000.0 * 100), "Offer to customers who buy this item group, or plan a clearance price.", "Sales & Inventory", "Item", r.item_code, num(r.v))
+
+
+# ------------------------------------------------------------------ anomalies
+def median(xs):
+    s = sorted(xs)
+    n = len(s)
+    if not n:
+        return 0
+    return s[int(n / 2)] if n % 2 else (s[int(n / 2) - 1] + s[int(n / 2)]) / 2.0
+
+
+def a_daily():
+    day = U.add_days(today, -1)
+    if day.weekday() == 4:   # Friday: weekend
+        return
+    for spec in [["sales", "Sales", "select posting_date dt, sum(base_net_total) v from `tabSales Invoice` where docstatus=1 and posting_date >= %(f)s group by posting_date", "sales"],
+                 ["receipts", "Collections", "select posting_date dt, sum(base_received_amount) v from `tabPayment Entry` where docstatus=1 and payment_type='Receive' and posting_date >= %(f)s group by posting_date", "finance"]]:
+        m = {}
+        for r in sql(spec[2], {"f": str(U.add_days(day, -84))}):
+            m[str(r.dt)] = num(r.v)
+        hist = [m.get(str(U.add_days(day, -7 * k)), 0) for k in range(1, 13)]
+        x = m.get(str(day), 0)
+        med = median(hist)
+        mad = median([abs(h - med) for h in hist]) * 1.4826
+        if med <= 0:
+            continue
+        if abs(x - med) > max(3 * mad, 0.35 * med):
+            emit(spec[0] + "|" + str(day), "Anomaly", "daily_" + spec[0], spec[3], spec[1] + " on " + str(day) + " " + ("below" if x < med else "above") + " the normal range: " + sar(x),
+                 "Same weekday over the previous 12 weeks: median " + sar(med) + ", typical spread " + sar(mad) + ". The day is outside median ± max(3 × spread, 35%).",
+                 min(100, abs(x - med) / med * 60), "Check whether postings are missing or a large one-off happened.", "Finance", value=x, baseline=med)
+
+
+def a_prices():
+    rows = sql("""select sii.parent, si.customer_name, si.posting_date, sii.item_code, sii.item_name, sii.stock_qty, sii.base_net_amount, sii.incoming_rate,
+        sii.base_net_rate / ifnull(nullif(sii.conversion_factor, 0), 1) unit
+        from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+        where si.docstatus = 1 and si.is_return = 0 and si.posting_date >= %(f)s and sii.stock_qty > 0""", {"f": d(-90)})
+    hist = {}
+    for r in rows:
+        if str(r.posting_date) < d(-7):
+            if r.item_code not in hist:
+                hist[r.item_code] = []
+            hist[r.item_code].append(num(r.unit))
+    bad = {}
+    for r in rows:
+        if str(r.posting_date) < d(-7):
+            continue
+        unit = num(r.unit)
+        if unit <= 0:
+            continue   # free-of-charge / bundled lines are deliberate
+        loss_cost = (num(r.incoming_rate) - unit) * num(r.stock_qty) if num(r.incoming_rate) > 0 else 0
+        h = hist.get(r.item_code) or []
+        med = median(h) if len(h) >= 5 else 0
+        gap = (med - unit) * num(r.stock_qty) if med and unit < 0.8 * med else 0
+        if loss_cost >= 1000 or gap >= 2000:
+            b = bad.get(r.parent) or {"cust": r.customer_name, "date": r.posting_date, "below_cost": 0.0, "below_band": 0.0, "lines": []}
+            b["below_cost"] = b["below_cost"] + max(0, loss_cost)
+            b["below_band"] = b["below_band"] + gap
+            b["lines"].append((r.item_name or r.item_code) + " at " + str(round(unit, 2)) + (" (cost " + str(round(num(r.incoming_rate), 2)) + ")" if loss_cost >= 1000 else "") + (" (usual " + str(round(med, 2)) + ")" if gap else ""))
+            bad[r.parent] = b
+    for inv in sorted(bad.keys(), key=lambda k: -(bad[k]["below_cost"] + bad[k]["below_band"]))[:10]:
+        b = bad[inv]
+        tot = b["below_cost"] + b["below_band"]
+        emit(inv, "Anomaly", "price_leak", "sales", inv + " (" + (b["cust"] or "") + "): " + sar(tot) + " below cost or the usual price",
+             "Lines in the last 7 days below valuation cost or below 80% of the item's median unit price over the previous 83 days: " + "; ".join(b["lines"][:4]) + ".",
+             min(100, tot / 50000.0 * 100), "Check the discount approval on this invoice.", "Sales management", "Sales Invoice", inv, tot)
+
+
+def a_dup_bills():
+    for r in sql("""select supplier, max(supplier_name) sname, bill_no, count(*) n, group_concat(name) names, sum(base_grand_total) v from `tabPurchase Invoice`
+            where docstatus = 1 and is_return = 0 and posting_date >= %(f)s and length(trim(ifnull(bill_no, ''))) > 2 and upper(trim(bill_no)) not in ('N/A', 'NIL', 'NONE', '---') group by supplier, bill_no having n > 1 order by v desc limit 15""", {"f": d(-120)}):
+        emit(r.supplier + "|" + r.bill_no, "Anomaly", "duplicate_bill", "finance", (r.sname or r.supplier) + ": supplier bill " + r.bill_no + " entered " + str(r.n) + " times",
+             "Submitted purchase invoices " + r.names + " (last 120 days) carry the same supplier bill number; total " + sar(r.v) + ".",
+             min(100, 50 + num(r.v) / 200000.0 * 50), "Confirm with accounts payable that this is not a double payment.", "Accounts Payable", "Supplier", r.supplier, num(r.v))
+
+
+def a_expenses():
+    for r in sql("""select employee, max(employee_name) ename,
+            sum(case when posting_date >= %(r)s then total_claimed_amount else 0 end) recent,
+            sum(case when posting_date < %(r)s then total_claimed_amount else 0 end) / 6 base
+            from `tabExpense Claim` where docstatus < 2 and posting_date >= %(f)s group by employee""", {"r": d(-30), "f": d(-210)}):
+        if num(r.recent) >= 5000 and num(r.recent) > 3 * max(num(r.base), 1000):
+            emit(r.employee, "Anomaly", "expense_spike", "people", (r.ename or r.employee) + ": expense claims " + sar(r.recent) + " in 30 days",
+                 "Against a normal " + sar(r.base) + " a month over the previous 6 months (" + str(round(num(r.recent) / max(num(r.base), 1), 1)) + "×).",
+                 min(100, num(r.recent) / 50000.0 * 100), "Ask the line manager to confirm the claims.", "HR / line manager", "Employee", r.employee, num(r.recent), num(r.base))
+
+
+def a_credit_notes():
+    r = sql("""select sum(case when posting_date >= %(r)s then -base_net_total else 0 end) recent, sum(case when posting_date < %(r)s then -base_net_total else 0 end) / 6 base,
+        sum(case when posting_date >= %(r)s then 1 else 0 end) n from `tabSales Invoice` where docstatus = 1 and is_return = 1 and posting_date >= %(f)s""", {"r": d(-30), "f": d(-210)})[0]
+    if num(r.recent) >= 100000 and num(r.recent) > 2 * num(r.base):
+        emit("30d", "Anomaly", "credit_note_spike", "sales", "Credit notes " + sar(r.recent) + " in 30 days (" + str(round(num(r.recent) / max(num(r.base), 1), 1)) + "× normal)",
+             str(int(num(r.n))) + " sales returns / credit notes in the last 30 days against a normal " + sar(r.base) + " a month over the previous 6 months.",
+             min(100, num(r.recent) / 1000000.0 * 100), "Review the reasons (quality, pricing, wrong delivery) with sales and logistics.", "Sales management", value=num(r.recent), baseline=num(r.base))
+
+
+def a_journals():
+    for r in sql("""select name, posting_date, total_debit, owner, company, ifnull(user_remark, '') remark from `tabJournal Entry`
+            where docstatus = 1 and voucher_type = 'Journal Entry' and posting_date >= %(f)s and (total_debit >= 500000 or (dayofweek(posting_date) = 6 and total_debit >= 50000))
+            order by total_debit desc limit 10""", {"f": d(-14)}):
+        fri = U.getdate(r.posting_date).weekday() == 4
+        emit(r.name, "Anomaly", "manual_journal", "finance", r.name + ": manual journal " + sar(r.total_debit) + (" posted on a Friday" if fri else ""),
+             "Journal Entry (not created from an invoice or payment) by " + r.owner + " on " + str(r.posting_date) + ". Remark: " + (r.remark[:160] or "none") + ". Rule: ≥ SAR 500K, or ≥ SAR 50K on a Friday.",
+             min(100, num(r.total_debit) / 5000000.0 * 100), "Ask finance for the supporting documents.", "Finance Manager", "Journal Entry", r.name, num(r.total_debit), None, r.company)
+
+
+# ------------------------------------------------------------------ recommendations
+def c_call_list():
+    top = sorted([r for r in AR if num(r.overdue) > 0], key=lambda x: -(num(x.overdue) * min(365, max(1, x.oldest_days))))[:10]
+    if not top:
+        return
+    tot = sum([num(r.overdue) for r in top])
+    emit("week", "Recommendation", "collection_calls", "finance", "Collection calls this week: 10 customers, " + sar(tot) + " overdue",
+         "Ranked by overdue amount × days past due: " + "; ".join([(r.cname or r.customer) + " " + sar(r.overdue) + ", " + str(r.oldest_days) + " d" + ((" (" + r.sp + ")") if r.sp else "") for r in top]) + ".",
+         min(100, tot / 5000000.0 * 100), "Salespeople call these customers this week; finance follows up the promises.", "Sales & Collections", value=tot)
+
+
+def c_credit_hold():
+    recent = {}
+    for r in sql("select customer, sum(base_net_total) v from `tabSales Invoice` where docstatus = 1 and is_return = 0 and posting_date >= %(f)s group by customer", {"f": d(-14)}):
+        recent[r.customer] = num(r.v)
+    for r in sorted([x for x in AR if num(x.over90) >= 100000 and recent.get(x.customer)], key=lambda y: -num(y.over90))[:10]:
+        emit(r.customer + "|" + r.company, "Recommendation", "credit_hold", "finance", (r.cname or r.customer) + ": still invoiced while " + sar(r.over90) + " is 90+ days late",
+             "Invoiced " + sar(recent.get(r.customer)) + " in the last 14 days although " + sar(r.over90) + " is more than 90 days past due (total overdue " + sar(r.overdue) + ").",
+             min(100, num(r.over90) / 1000000.0 * 100), "Consider a credit hold until a payment plan is agreed.", "Credit Controller", "Customer", r.customer, num(r.over90), None, r.company)
+
+
+def c_reorder():
+    if REORDER:
+        emit("list", "Recommendation", "reorder_list", "operations", "Reorder " + str(len(REORDER)) + " fast-moving items running out",
+             "Suggested quantities (30 days lead time + 7 days safety − on hand − on order): " + "; ".join(REORDER) + ".", min(100, 40 + 4 * len(REORDER)), "Raise purchase requests for these items.", "Purchasing")
+
+
+def c_todo():
+    for r in sql("select allocated_to, count(*) n, sum(case when reference_type = 'Quotation' then 1 else 0 end) q from `tabToDo` where status = 'Open' group by allocated_to having n >= 300 order by n desc limit 5"):
+        emit(r.allocated_to, "Recommendation", "todo_backlog", "it", r.allocated_to + ": " + str(r.n) + " open ToDos",
+             str(r.n) + " assignments are open for this user (" + str(r.q) + " on quotations). Assignment rules that never close their ToDos hide the real pending work.",
+             min(100, r.n / 5000.0 * 100), "Close finished assignments in bulk and add an unassign condition to the assignment rule.", "IT / ERP admin", "User", r.allocated_to, r.n)
+
+
+def c_supplier_prices():
+    rows = sql("""select poi.item_code, max(poi.item_name) iname, po.supplier, sum(poi.base_net_amount) v, sum(poi.stock_qty) q
+        from `tabPurchase Order Item` poi join `tabPurchase Order` po on po.name = poi.parent
+        where po.docstatus = 1 and po.transaction_date >= %(f)s and poi.stock_qty > 0 group by poi.item_code, po.supplier""", {"f": d(-90)})
+    per = {}
+    for r in rows:
+        if r.item_code not in per:
+            per[r.item_code] = []
+        per[r.item_code].append(r)
+    out = []
+    for it in per:
+        lst = per[it]
+        if len(lst) < 2:
+            continue
+        best = min([num(x.v) / num(x.q) for x in lst])
+        save = 0.0
+        hi = []
+        for x in lst:
+            u = num(x.v) / num(x.q)
+            if u > 1.15 * best:
+                save = save + (u - best) * num(x.q)
+                hi.append(x.supplier + " " + str(round(u, 2)))
+        if save >= 5000:
+            out.append([it, lst[0].iname, best, save, hi])
+    for x in sorted(out, key=lambda y: -y[3])[:10]:
+        emit(x[0], "Recommendation", "supplier_price_gap", "procurement", (x[1] or x[0]) + ": " + sar(x[3]) + " paid above the best supplier price",
+             "Last 90 days, best unit price " + str(round(x[2], 2)) + "; bought for more than 15% above it from " + ", ".join(x[4][:4]) + ".",
+             min(100, x[3] / 100000.0 * 100), "Negotiate with the higher-priced suppliers or move volume to the cheapest one.", "Procurement", "Item", x[0], x[3])
+
+
+def c_expense_growth():
+    q = """select g.account, sum(g.debit - g.credit) v from `tabGL Entry` g join `tabAccount` a on a.name = g.account
+        where a.root_type = 'Expense' and g.is_cancelled = 0 and g.posting_date between %(f)s and %(t)s group by g.account"""
+    cur = {}
+    for r in sql(q, {"f": d(-90), "t": T}):
+        cur[r.account] = num(r.v)
+    ly = {}
+    for r in sql(q, {"f": str(U.add_days(U.add_months(today, -12), -90)), "t": str(U.add_months(today, -12))}):
+        ly[r.account] = num(r.v)
+    out = [[a, cur[a], ly.get(a, 0)] for a in cur if cur[a] - ly.get(a, 0) >= 100000 and cur[a] >= 1.3 * max(ly.get(a, 0), 1)]
+    for x in sorted(out, key=lambda y: -(y[1] - y[2]))[:8]:
+        emit(x[0], "Recommendation", "expense_growth", "finance", x[0] + ": up " + sar(x[1] - x[2]) + " on last year",
+             "Last 90 days " + sar(x[1]) + " against " + sar(x[2]) + " in the same 90 days last year (General Ledger, expense accounts).",
+             min(100, (x[1] - x[2]) / 1000000.0 * 100), "Ask the budget owner to explain the increase and cap it if it is not planned.", "Finance Manager", "Account", x[0], x[1], x[2])
+
+
+def c_quote_discipline():
+    for r in sql("""select owner, count(*) n, sum(case when status = 'Expired' or (status in ('Open', 'Replied') and valid_till < %(t)s) then 1 else 0 end) lapsed
+            from `tabQuotation` where docstatus = 1 and transaction_date >= %(f)s group by owner having n >= 20""", {"t": T, "f": d(-90)}):
+        share = num(r.lapsed) / r.n
+        if share >= 0.5:
+            emit(r.owner, "Recommendation", "quote_followup", "sales", r.owner + ": " + str(int(round(share * 100))) + "% of quotations lapse without an order",
+                 str(int(num(r.lapsed))) + " of " + str(r.n) + " submitted quotations in the last 90 days expired or passed validity while still open.",
+                 min(100, share * 60 + min(40, r.n / 200.0 * 40)), "Set a follow-up routine for open quotations (call before validity ends).", r.owner, "User", r.owner, share)
+
+
+# ------------------------------------------------------------------ run and store
+def run_all():
+    safe("customers", sales_people)
+    safe("ar", load_ar)
+    for spec in [["target_pace", r_target_pace], ["customer_payment_risk", r_customer_risk], ["cash_outlook", r_cash], ["supplier_delay", r_supplier_delay],
+                 ["stockout", r_stockout], ["salesperson_slump", r_slump], ["dormant_customer", o_dormant], ["quote_to_chase", o_quotes], ["cross_sell", o_cross_sell],
+                 ["credit_increase", o_credit], ["slow_stock", o_old_stock], ["daily_band", a_daily], ["price_leak", a_prices], ["duplicate_bill", a_dup_bills],
+                 ["expense_spike", a_expenses], ["credit_note_spike", a_credit_notes], ["manual_journal", a_journals], ["collection_calls", c_call_list],
+                 ["credit_hold", c_credit_hold], ["reorder_list", c_reorder], ["todo_backlog", c_todo], ["supplier_price_gap", c_supplier_prices],
+                 ["expense_growth", c_expense_growth], ["quote_followup", c_quote_discipline]]:
+        safe(spec[0], spec[1])
+    existing = {}
+    for r in frappe.get_all("CEO Signal", fields=["name", "signal_key", "status"], limit_page_length=0):
+        existing[r.signal_key] = r
+    seen = {}
+    for s in EMIT:
+        if s["signal_key"] in seen:
+            continue
+        seen[s["signal_key"]] = 1
+        ex = existing.get(s["signal_key"])
+        vals = {"title": s["title"], "kind": s["kind"], "rule": s["rule"], "department": s["department"], "explanation": s["explanation"], "score": s["score"],
+                "action_hint": s["action_hint"], "owner_hint": s["owner_hint"], "subject_doctype": s["subject_doctype"], "subject_name": s["subject_name"],
+                "value": num(s["value"]), "baseline": num(s["baseline"]), "company": s["company"], "last_seen": now}
+        if ex:
+            if ex.status == "Resolved":
+                vals["status"] = "Open"
+            frappe.db.set_value("CEO Signal", ex.name, vals, update_modified=False)
+        else:
+            vals["doctype"] = "CEO Signal"
+            vals["signal_key"] = s["signal_key"]
+            vals["status"] = "Open"
+            vals["first_seen"] = now
+            frappe.get_doc(vals).insert(ignore_permissions=True)
+    resolved = 0
+    for k in existing:
+        r = existing[k]
+        if k != "system::run" and k not in seen and r.status in ["Open", "Seen"]:
+            frappe.db.set_value("CEO Signal", r.name, {"status": "Resolved", "status_on": now}, update_modified=False)
+            resolved = resolved + 1
+    info = {"title": "Signals run", "kind": "System", "rule": "system::run", "department": "", "explanation": json.dumps({"errors": ERRS, "emitted": len(seen), "resolved": resolved}),
+            "score": 0, "last_seen": now, "status": "Resolved"}
+    if existing.get("system::run"):
+        frappe.db.set_value("CEO Signal", existing["system::run"].name, info, update_modified=False)
+    else:
+        info["doctype"] = "CEO Signal"
+        info["signal_key"] = "system::run"
+        info["first_seen"] = now
+        frappe.get_doc(info).insert(ignore_permissions=True)
+
+
+def last_run():
+    r = sql("select last_seen, explanation from `tabCEO Signal` where signal_key = 'system::run' limit 1")
+    return r[0] if r else None
+
+
+if action == "set_status":
+    if user not in CFG["users"] and len([r for r in roles if r in ["CEO", "System Manager", "Finance Manager"]]) == 0:
+        frappe.throw("Only the CEO, the Finance Manager or a System Manager can change a signal's status.", title="Not Permitted")
+    name = fd.get("name") or ""
+    st = fd.get("status") or ""
+    if st not in ["Open", "Seen", "Actioned", "Dismissed"]:
+        frappe.throw("Invalid status.")
+    if not frappe.db.exists("CEO Signal", name):
+        frappe.throw("Signal not found.")
+    frappe.db.set_value("CEO Signal", name, {"status": st, "status_by": user, "status_on": now, "status_note": (fd.get("note") or "")[:500]})
+    frappe.response["message"] = {"name": name, "status": st}
+else:
+    lr = last_run()
+    ran = 0
+    if action == "refresh" or (not lr) or (not lr.last_seen) or U.time_diff_in_hours(now, lr.last_seen) >= CFG["stale_hours"]:
+        run_all()
+        ran = 1
+        lr = last_run()
+    rows = sql("""select name, title, kind, rule, department, company, status, score, explanation, action_hint, owner_hint, subject_doctype, subject_name,
+        value, baseline, first_seen, last_seen, status_by, status_on, status_note from `tabCEO Signal`
+        where kind != 'System' and status in ('Open', 'Seen', 'Actioned', 'Dismissed') order by score desc limit 500""")
+    cutoff = U.add_days(now, -30)
+    rows = [r for r in rows if r.status in ["Open", "Seen"] or (r.status_on and r.status_on >= cutoff)]
+    meta = json.loads(lr.explanation) if lr and lr.explanation else {}
+    frappe.response["message"] = {"signals": rows, "last_run": str(lr.last_seen) if lr else "", "ran_now": ran, "errors": meta.get("errors") or {}, "asof": T}

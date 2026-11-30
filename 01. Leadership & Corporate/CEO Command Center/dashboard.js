@@ -130,6 +130,15 @@
     'Sales by item department': 'المبيعات حسب قسم الصنف', 'Open order backlog': 'الطلبات المفتوحة', 'Open quotation backlog': 'عروض الأسعار المفتوحة', 'Latest plan per salesperson': 'أحدث خطة لكل مندوب',
     'Views from CEO Command Center v1, read from the same server scripts. Follows the period and company filters': 'عروض من مركز القيادة الإصدار الأول، من نفس سكربتات الخادم. تتبع فلاتر الفترة والشركة',
     'this view shows current balances as of today': 'يعرض هذا العرض الأرصدة الحالية حتى اليوم', 'No records in this scope.': 'لا توجد سجلات في هذا النطاق.', 'Next': 'التالي', 'Page': 'صفحة' });
+  Object.assign(AR, { 'Signals': 'المؤشرات', 'Reports & Dashboards': 'التقارير ولوحات المعلومات', 'Predictive Alerts': 'تنبيهات استباقية', 'Recommendations': 'التوصيات', 'Real-time insights': 'رؤى لحظية',
+    'Department reports': 'تقارير الأقسام', 'Executive dashboard': 'لوحة الإدارة التنفيذية', 'Report library': 'مكتبة التقارير', 'Risks': 'المخاطر', 'Opportunities': 'الفرص', 'Anomalies': 'الحالات الشاذة',
+    'Action suggestions': 'إجراءات مقترحة', 'Process improvements': 'تحسين الإجراءات', 'Cost optimisation': 'تحسين التكاليف', 'Risk': 'مخاطرة', 'Opportunity': 'فرصة', 'Anomaly': 'حالة شاذة', 'Recommendation': 'توصية',
+    'All departments': 'كل الأقسام', 'Show handled (30 days)': 'عرض المعالجة (30 يومًا)', 'Show open': 'عرض المفتوحة', 'Show more': 'عرض المزيد', 'Why': 'السبب', 'Suggested': 'المقترح', 'Who': 'المسؤول',
+    'First seen': 'أول ظهور', 'Mark seen': 'تمت المشاهدة', 'Actioned': 'تم الإجراء', 'Dismiss': 'تجاهل', 'Reopen': 'إعادة فتح', 'Recalculate now': 'إعادة الحساب الآن', 'Recalculating…': 'جارٍ إعادة الحساب…',
+    'recalculated when opened after 12 hours': 'يعاد الحساب عند الفتح بعد 12 ساعة', 'rules could not run': 'قواعد تعذر تشغيلها', 'New signals': 'مؤشرات جديدة', 'Signal type': 'نوع المؤشر',
+    'Rule-based, no AI: each signal shows the rule and the numbers behind it. Calculated at': 'قائمة على قواعد، دون ذكاء اصطناعي: كل مؤشر يعرض القاعدة والأرقام. حُسبت في',
+    'No open signals for this filter': 'لا توجد مؤشرات مفتوحة لهذا الفلتر', 'Nothing handled in the last 30 days': 'لا شيء معالج خلال آخر 30 يومًا', 'Score: urgency or value, 0–100': 'الدرجة: الإلحاح أو القيمة، 0–100',
+    'Could not update:': 'تعذر التحديث:', 'Could not recalculate:': 'تعذرت إعادة الحساب:', 'Open': 'فتح' });
   const t = s => (S.lang === 'ar' && AR[s]) || s;
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const today = () => frappe.datetime.get_today();
@@ -227,6 +236,7 @@
   }
   async function call(action, args) {
     if (action === 'reports') return reportSparks();
+    if (action === 'signals') return signalsLoad(false);
     const body = new URLSearchParams(Object.assign({ action, company: S.company || '', window: String(S.window), from_date: S.from, to_date: S.to }, args || {}));
     const res = await fetch('/api/method/' + (action === 'insights' ? 'ceo_management_insights' : API), { method: 'POST', body, credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
     let data = null;
@@ -341,7 +351,7 @@
   function view(tab) {
     if (tab === 'overview') return { action: 'overview', args: {}, get: () => S.overview, set: d => { S.overview = d; } };
     if (tab === 'approvals') return { action: 'approvals', args: {}, get: () => S.appr, set: d => { S.appr = d; AP.sel.clear(); AP.detail = {}; } };
-    if (tab === 'insights' || tab === 'reports') return { action: tab, args: {}, get: () => S[tab], set: d => { S[tab] = d; } };
+    if (tab === 'insights' || tab === 'reports' || tab === 'signals') return { action: tab, args: {}, get: () => S[tab], set: d => { S[tab] = d; } };
     return { action: 'department', args: { department: tab }, get: () => S.dept[tab], set: d => { S.dept[tab] = d; } };
   }
   function fetchView(tab) {
@@ -448,7 +458,7 @@
   }
 
   /* ───────── Toolbar: title · decisions · period · filters · refresh · language ───────── */
-  const curData = () => (S.tab === 'overview' ? S.overview : S.tab === 'approvals' ? S.appr : S.tab === 'insights' || S.tab === 'reports' ? S[S.tab] : S.dept[S.tab]);
+  const curData = () => (S.tab === 'overview' ? S.overview : S.tab === 'approvals' ? S.appr : S.tab === 'insights' || S.tab === 'reports' || S.tab === 'signals' ? S[S.tab] : S.dept[S.tab]);
   function decisionsCount() { return S.appr && S.appr._key === key() ? apItems().length : null; }
   function statusLine() {
     const d = curData();
@@ -507,10 +517,11 @@
   }
   function tabs() {
     const m = S.overview?.matrix || {}, dc = decisionsCount();
-    const items = [['overview', t('Overview')], ['approvals', t('Approvals')]].concat(EXTRA_TABS().map(x => [x[0], t(x[1])]), depts().map(d => [d.key, t(d.label)]));
+    const items = [['overview', t('Overview')], ['approvals', t('Approvals')], ['signals', t('Signals')]].concat(EXTRA_TABS().map(x => [x[0], t(x[1])]), depts().map(d => [d.key, t(d.label)]));
     return '<div class="cc-tabs" role="tablist" aria-label="' + esc(t('Sections')) + '">' + items.map(([k, l]) => {
       const c = m[k], hot = c ? (c.critical || 0) + (c.overdue || 0) : 0;
-      const badge = k === 'approvals' ? (dc ? '<span class="cc-badge' + (S.appr && apSummary(apItems()).tiers.urgent ? ' bad' : '') + '" title="' + esc(t('Waiting for your decision')) + '">' + n0(dc) + '</span>' : '')
+      const sigN = k === 'signals' && S.signals ? (S.signals.signals || []).filter(x => x.status === 'Open').length : 0;
+      const badge = k === 'signals' ? (sigN ? '<span class="cc-badge" title="' + esc(t('New signals')) + '">' + n0(sigN) + '</span>' : '') : k === 'approvals' ? (dc ? '<span class="cc-badge' + (S.appr && apSummary(apItems()).tiers.urgent ? ' bad' : '') + '" title="' + esc(t('Waiting for your decision')) + '">' + n0(dc) + '</span>' : '')
         : k !== 'overview' && hot ? '<span class="cc-badge" title="' + esc(t('Critical') + ' + ' + t('Overdue')) + '">' + n0(hot) + '</span>' : '';
       return '<button role="tab" id="cc-tab-' + k + '" data-tab="' + k + '" data-fk="tab:' + k + '" aria-selected="' + (S.tab === k) + '" aria-controls="cc-panel" tabindex="' + (S.tab === k ? 0 : -1) + '" title="' + esc(l) + '"><span>' + esc(l) + '</span>' + badge + '</button>';
     }).join('') + '</div>';
@@ -665,6 +676,67 @@
   }
 
   /* ───────── Department tab ───────── */
+  /* ───────── Signals: rule-based alerts and recommendations (server script ceo_signals, DocType CEO Signal) ───────── */
+  const SIG_KINDS = [['Risk', 'Risks'], ['Opportunity', 'Opportunities'], ['Anomaly', 'Anomalies'], ['Recommendation', 'Recommendations']];
+  const SIG_GROUP = { collection_calls: 'Action suggestions', credit_hold: 'Action suggestions', reorder_list: 'Action suggestions', todo_backlog: 'Process improvements', quote_followup: 'Process improvements', supplier_price_gap: 'Cost optimisation', expense_growth: 'Cost optimisation' };
+  const SIG_DEPT = { sales: 'Sales', finance: 'Finance', procurement: 'Procurement', operations: 'Operations', people: 'People & Admin', it: 'IT & Assets', legal: 'Legal' };
+  const SIG_SVG = {
+    reports: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V12M10 20V8M15 20V4M20 20v-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>',
+    alerts: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg>',
+    recs: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3zM12 0v1M3 9H2M22 9h-1M5 3l.8.8M19 3l-.8.8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>'
+  };
+  const sigOpen = s => s.status === 'Open' || s.status === 'Seen';
+  const canSetSig = () => ((window.frappe && frappe.user_roles) || []).some(r => ['CEO', 'System Manager', 'Finance Manager'].includes(r)) || me() === 'info@dmgroupksa.com';
+  const toast = m => { try { frappe.show_alert({ message: m, indicator: 'red' }, 7); } catch (e) { console.warn(m); } };
+  async function signalsLoad(refresh) { return post('ceo_signals', { action: refresh ? 'refresh' : 'list' }); }
+  function signalsTab() {
+    const d = S.signals; if (!d) return '';
+    const all = d.signals || [], open = all.filter(sigOpen), cnt = k => open.filter(s => s.kind === k).length, rg = g => open.filter(s => s.kind === 'Recommendation' && SIG_GROUP[s.rule] === g).length;
+    const SG = S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 });
+    const pill3 = (icon, title, rows, foot) => '<section class="cc-pillar"><span class="cc-pillar-i">' + SIG_SVG[icon] + '</span><h3>' + esc(t(title)) + '</h3><div class="cc-pillar-l">' + rows.join('') + '</div>' + (foot || '') + '</section>';
+    const prow = (label, n, attrs) => '<button type="button" class="cc-pillar-r" ' + attrs + '><span>' + esc(t(label)) + '</span>' + (n == null ? icon('open') : '<b>' + n0(n) + '</b>') + '</button>';
+    let h = '<div class="cc-pillars">'
+      + pill3('reports', 'Reports & Dashboards', [prow('Real-time insights', null, 'data-tab="overview"'), prow('Department reports', null, 'data-tab="' + ((depts()[0] || {}).key || 'overview') + '"'), prow('Executive dashboard', null, 'data-tab="' + (isCEO() ? 'insights' : 'overview') + '"')].concat(isCEO() ? [prow('Report library', null, 'data-tab="reports"')] : []))
+      + pill3('alerts', 'Predictive Alerts', [prow('Risks', cnt('Risk'), 'data-sig-kind="Risk"'), prow('Opportunities', cnt('Opportunity'), 'data-sig-kind="Opportunity"'), prow('Anomalies', cnt('Anomaly'), 'data-sig-kind="Anomaly"')])
+      + pill3('recs', 'Recommendations', [prow('Action suggestions', rg('Action suggestions'), 'data-sig-kind="Recommendation"'), prow('Process improvements', rg('Process improvements'), 'data-sig-kind="Recommendation"'), prow('Cost optimisation', rg('Cost optimisation'), 'data-sig-kind="Recommendation"')])
+      + '</div>';
+    const pool = all.filter(s => (SG.handled ? !sigOpen(s) : sigOpen(s)) && (!SG.kind || s.kind === SG.kind) && (!SG.dept || s.department === SG.dept));
+    const deptsIn = [...new Set(all.filter(sigOpen).map(s => s.department).filter(Boolean))];
+    const bar = '<div class="cc-qbar"><div class="cc-chips" role="group" aria-label="' + esc(t('Signal type')) + '"><button type="button" data-sig-kind="" aria-pressed="' + !SG.kind + '">' + t('All') + ' <b>' + n0(open.length) + '</b></button>'
+      + SIG_KINDS.map(([k, l]) => '<button type="button" data-sig-kind="' + k + '" aria-pressed="' + (SG.kind === k) + '">' + t(l) + ' <b>' + n0(cnt(k)) + '</b></button>').join('') + '</div>'
+      + '<div class="cc-qtools"><label><span class="sr-only">' + t('Department') + '</span><select class="cc-input" data-sig-dept><option value="">' + t('All departments') + '</option>' + deptsIn.map(k => '<option value="' + esc(k) + '"' + (SG.dept === k ? ' selected' : '') + '>' + esc(t(SIG_DEPT[k] || k)) + '</option>').join('') + '</select></label>'
+      + '<button type="button" class="cc-btn sm ghost" data-sig-handled="1" aria-pressed="' + SG.handled + '">' + t(SG.handled ? 'Show open' : 'Show handled (30 days)') + '</button></div></div>';
+    const list = pool.length ? '<div class="cc-sigs">' + pool.slice(0, SG.n).map(sigCard).join('') + '</div>' + (pool.length > SG.n ? '<p class="cc-center"><button class="cc-btn" data-sig-more="1">' + t('Show more') + ' (' + n0(pool.length - SG.n) + ')</button></p>' : '')
+      : stateBox('', SG.handled ? 'Nothing handled in the last 30 days' : 'No open signals for this filter', '');
+    const errs = Object.keys(d.errors || {});
+    const foot = '<p class="cc-basis">' + esc(t('Rule-based, no AI: each signal shows the rule and the numbers behind it. Calculated at')) + ' ' + esc(String(d.last_run || '').slice(0, 16)) + ' · ' + esc(t('recalculated when opened after 12 hours'))
+      + ' <button type="button" class="cc-link" data-sig-refresh="1"' + (S.sigBusy ? ' disabled' : '') + '>' + t(S.sigBusy ? 'Recalculating…' : 'Recalculate now') + '</button>' + (errs.length ? ' · <span class="cc-neg">' + n0(errs.length) + ' ' + t('rules could not run') + ': ' + esc(errs.join(', ')) + '</span>' : '') + '</p>';
+    return h + panel(t('Signals'), bar + list, n0(pool.length)) + foot;
+  }
+  function sigCard(s) {
+    const k = (s.kind || '').toLowerCase(), subj = s.subject_doctype && s.subject_name ? '<a class="cc-link" href="' + esc(anSlug(s.subject_doctype) + '/' + encodeURIComponent(s.subject_name)) + '">' + esc(t('Open') + ' ' + s.subject_doctype) + icon('open') + '</a>' : '';
+    const btn = (st, label) => '<button type="button" class="cc-btn sm' + (st === 'Dismissed' ? ' ghost' : '') + '" data-sig-set="' + esc(s.name + '|' + st) + '">' + t(label) + '</button>';
+    const acts = canSetSig() ? (sigOpen(s) ? (s.status === 'Open' ? btn('Seen', 'Mark seen') : '') + btn('Actioned', 'Actioned') + btn('Dismissed', 'Dismiss') : btn('Open', 'Reopen')) : '';
+    return '<article class="cc-sig k-' + esc(k) + '"><div class="cc-sig-h"><span class="cc-sig-k">' + esc(t(s.kind)) + '</span>' + (SIG_GROUP[s.rule] ? '<span class="muted">' + esc(t(SIG_GROUP[s.rule])) + '</span>' : '')
+      + '<span class="muted">' + esc(t(SIG_DEPT[s.department] || s.department || '')) + '</span>' + (s.status !== 'Open' ? pill(s.status, s.status === 'Actioned' ? 'good' : 'muted') : '') + '<span class="cc-sig-s" title="' + esc(t('Score: urgency or value, 0–100')) + '"><span class="cc-att-b"><i style="width:' + Math.max(4, Math.min(100, s.score || 0)) + '%"></i></span><b>' + n0(s.score) + '</b></span></div>'
+      + '<h4>' + esc(s.title) + '</h4><p class="cc-sig-why"><b>' + t('Why') + ':</b> ' + esc(s.explanation || '') + '</p>'
+      + (s.action_hint ? '<p class="cc-sig-do"><b>' + t('Suggested') + ':</b> ' + esc(s.action_hint) + (s.owner_hint ? ' <span class="muted">· ' + t('Who') + ': ' + esc(s.owner_hint) + '</span>' : '') + '</p>' : '')
+      + '<div class="cc-sig-f"><span class="muted">' + esc(t('First seen') + ' ' + String(s.first_seen || '').slice(0, 10)) + (s.status_by && !sigOpen(s) ? ' · ' + esc(s.status_by) : '') + '</span>' + subj + '<span class="cc-sig-b">' + acts + '</span></div></article>';
+  }
+  async function sigClick(d, el) {
+    const SG = S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 });
+    if (d.sigKind !== undefined) { SG.kind = SG.kind === d.sigKind ? '' : d.sigKind; SG.n = 30; if (S.tab !== 'signals') switchTab('signals'); else render(); return true; }
+    if (d.sigHandled) { SG.handled = !SG.handled; SG.n = 30; render(); return true; }
+    if (d.sigMore) { SG.n = SG.n + 30; render(); return true; }
+    if (d.sigRefresh) { if (S.sigBusy) return true; S.sigBusy = true; render(); try { const r = await signalsLoad(true); r._key = key(); S.signals = r; } catch (e) { toast(t('Could not recalculate:') + ' ' + e.message); } S.sigBusy = false; render(); return true; }
+    if (d.sigSet) {
+      const p = d.sigSet.split('|'), s = (S.signals.signals || []).find(x => x.name === p[0]); if (!s) return true;
+      const prev = s.status; s.status = p[1]; s.status_by = me(); s.status_on = new Date().toISOString(); render();
+      try { await post('ceo_signals', { action: 'set_status', name: p[0], status: p[1] }); } catch (e) { s.status = prev; render(); toast(t('Could not update:') + ' ' + e.message); }
+      return true;
+    }
+    return false;
+  }
   /* ───────── Deep dive: the views of CEO Command Center v1, read from v1's own server scripts (same figures) ─────────
      One section at a time; follows the period and company filters; drill-downs pass each level's key as the
      parameter of the same name (company, division, location, salesperson, customer), as v1 did. */
@@ -1268,7 +1340,7 @@
     let body = '';
     if (S.error && !d) body = stateBox(/permission|access/i.test(S.error) ? 'restricted' : 'error', /permission|access/i.test(S.error) ? 'Permission restricted' : 'Source unavailable', S.error) + '<p class="cc-center"><button class="cc-btn" data-action="refresh">' + t('Retry') + '</button></p>';
     else if (!d || d._key !== key() && S.busy) body = skeleton();
-    else body = '<div class="cc-view' + (lastTab !== S.tab ? ' enter' : '') + '"' + (S.busy ? ' aria-busy="true"' : '') + '>' + (S.tab === 'overview' ? overview() : S.tab === 'approvals' ? approvals() : S.tab === 'insights' ? insights() : S.tab === 'reports' ? reportsTab() : department()) + '</div>';
+    else body = '<div class="cc-view' + (lastTab !== S.tab ? ' enter' : '') + '"' + (S.busy ? ' aria-busy="true"' : '') + '>' + (S.tab === 'overview' ? overview() : S.tab === 'approvals' ? approvals() : S.tab === 'insights' ? insights() : S.tab === 'signals' ? signalsTab() : S.tab === 'reports' ? reportsTab() : department()) + '</div>';
     const notes = S.notices.map(n => '<div class="cc-note warn">' + esc(n) + ' <button class="cc-link" data-action="dismiss">OK</button></div>').join('')
       + (S.refreshError ? '<div class="cc-note bad">' + t('Could not refresh:') + ' ' + esc(S.refreshError) + ' <button class="cc-link" data-action="refresh">' + t('Retry') + '</button></div>' : '');
     const foot = S.tab === 'approvals' ? t('Decisions are applied through the ERP workflow with your own permissions, exactly like the button on each form, and are recorded in the document history. Priority rules: urgent = deadline within 3 days, in progress or value ≥ 50,000; high = deadline within 14 days or value ≥ 10,000; routine = requests under 1,000; stale = dates already passed.')
@@ -1312,6 +1384,7 @@
     const d = el.dataset;
     if (el.tagName === 'A') return;
     if (apClick(el, d)) return;
+    if (d.sigKind !== undefined || d.sigHandled || d.sigMore || d.sigRefresh || d.sigSet) { sigClick(d, el); return; }
     if (d.tab) return switchTab(d.tab);
     if (d.lang) { if (S.lang !== d.lang) { S.lang = d.lang; persist(); UI.pop = null; render(); } return; }
     if (d.pop) { if (UI.pop === d.pop) { closePop(true); return; } UI.pop = d.pop; UI.cal = null; UI.fd = { company: S.company, window: S.window }; UI.fs = '';
@@ -1373,6 +1446,7 @@
     if (el.matches('[data-apsort]')) { AP.sort = el.value; render(); }
     else if (el.matches('[data-apsel]')) { el.checked ? AP.sel.add(el.dataset.apsel) : AP.sel.delete(el.dataset.apsel); render(); }
     else if (el.matches('[data-sev]')) { S.severity = el.value; S.page = 0; render(); }
+    else if (el.matches('[data-sig-dept]')) { (S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 })).dept = el.value; S.sig.n = 30; render(); }
     else if (el.matches('[data-owner]')) { S.owner = el.value; S.page = 0; render(); }
     else if (el.matches('[data-fd]') && UI.fd) { UI.fd.company = el.value; render(); }
   }, { signal: controller.signal });

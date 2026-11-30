@@ -25,6 +25,15 @@ function V1(m, q) {
   if (m === 'ceo_command_center_finance_details') return null;   // payables / plans: access denied in this fixture
   return { currency: 'SAR' };
 }
+/* synthetic ceo_signals payload */
+function SIGNALS(action) {
+  const S = (name, kind, rule, dept, score, title, status) => ({ name, kind, rule, department: dept, score, title, status: status || 'Open', explanation: 'Rule and numbers for ' + title, action_hint: 'Do something', owner_hint: 'Owner ' + name, subject_doctype: 'Customer', subject_name: 'CUST-' + name, first_seen: '2026-11-30 05:00:00' });
+  return { last_run: action === 'refresh' ? '2026-11-30 12:00:00' : '2026-11-30 05:00:00', ran_now: action === 'refresh' ? 1 : 0, errors: action === 'refresh' ? {} : { slow_stock: 'timeout' }, asof: '2026-11-30', signals: [
+    S('s1', 'Risk', 'customer_payment_risk', 'finance', 92, 'Gulf Steel: SAR 1.2M overdue'), S('s2', 'Risk', 'stockout', 'operations', 70, 'Pipe 60: 3 days of stock left'),
+    S('s3', 'Opportunity', 'dormant_customer', 'sales', 66, 'Najd Builders: no order for 120 days'), S('s4', 'Anomaly', 'duplicate_bill', 'finance', 88, 'Supplier bill entered twice'),
+    S('s5', 'Recommendation', 'collection_calls', 'finance', 80, 'Collection calls this week'), S('s6', 'Recommendation', 'supplier_price_gap', 'procurement', 40, 'Pipe bought above best price'),
+    S('s7', 'Risk', 'supplier_delay', 'procurement', 50, 'Old handled risk', 'Actioned')] };
+}
 /* synthetic Reports tab previews (shape of ceo_report_sparks): 12 months, the last one still running */
 const SPK_M = ['2025-12', '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'];
 const SPARKS = { asof: '2026-11-30', errors: {}, series: {
@@ -69,6 +78,9 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     });
     await page.route('**/api/method/ceo_command_center_*', r => { const m = r.request().url().split('/').pop().split('?')[0], q = new URLSearchParams(r.request().postData()); if (m === 'ceo_command_center_api') return r.fallback();
       log.push(['v1', m, q.get('level'), q.get('mode'), q.get('company'), q.get('location'), q.get('record_page')]); const msg = V1(m, q); r.fulfill({ status: msg ? 200 : 417, contentType: 'application/json', body: JSON.stringify(msg ? { message: msg } : { exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: 'CEO dashboard access required.' })]) }) }); });
+    await page.route('**/api/method/ceo_signals', r => { const q = new URLSearchParams(r.request().postData()); log.push(['signals', q.get('action'), q.get('name'), q.get('status')]);
+      if (opts.signalsFail) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ exc_type: 'PermissionError', _server_messages: JSON.stringify([JSON.stringify({ message: "CEO signals are restricted to the CEO's team." })]) }) });
+      r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: q.get('action') === 'set_status' ? { name: q.get('name'), status: q.get('status') } : SIGNALS(q.get('action')) }) }); });
     await page.route('**/api/method/ceo_report_sparks', r => { log.push(['sparks']); if (opts.sparksFail) return r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: SPARKS }) }); });
     await page.route('**/api/method/ceo_management_insights', r => { log.push(['insights']); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: INSIGHTS }) }); });
     await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
@@ -92,10 +104,10 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
   /* 1. overview: figures, toolbar order, queue, drawer, matrix */
   let { ctx, page, errors, $, idle, log, noOverflow } = await open({ width: 1440, height: 900 }, { dpr: 2 });
   await idle();
-  assert.equal(await $('.cc-tabs [role=tab]').count(), 12); ok('12 tabs (overview, approvals, 10 departments)');
+  assert.equal(await $('.cc-tabs [role=tab]').count(), 13); ok('13 tabs (overview, approvals, signals, 10 departments)');
   const kv = async i => (await $('.cc-kpis > .cc-kpi').nth(i).locator('.cc-kpi-v').innerText()).trim();
   assert.equal(await kv(1), String(sum.critical)); assert.equal(await kv(2), String(sum.overdue)); assert.equal(await $('.cc-kpis > .cc-kpi').count(), 3); ok('critical / overdue cards = fixture (' + [sum.critical, sum.overdue].join(' / ') + '); no due-soon or unowned cards on the CEO panel');
-  await page.waitForTimeout(500);
+  for (let i = 0; i < 40 && (await kv(0)) !== String(fx.APPROVALS.length); i++) await page.waitForTimeout(100);   /* approvals prefetch + name lookups */
   assert.equal(await kv(0), String(fx.APPROVALS.length)); assert.ok(log.some(l => l[0] === 'approvals'), 'approvals prefetched after the overview'); ok('decisions card uses the prefetched approvals inbox (' + fx.APPROVALS.length + ')');
   const bx = async s => (await $(s).first().boundingBox());
   const [pe, pr, fi, rf, la] = await Promise.all(['.cc-pend', '[data-pop="period"]', '[data-pop="filters"]', '[data-action="refresh"]', '.cc-lang'].map(bx));
@@ -192,6 +204,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
   await idle(); await page.waitForTimeout(400);
   const page2 = await ctx.newPage(); page2.on('pageerror', e => errors.push(e.message));
   await page2.route('**/api/method/ceo_command_center_api', async r => { await new Promise(res => setTimeout(res, 2500)); const q = new URLSearchParams(r.request().postData()); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: fx.respond(q.get('action'), q) }) }); });
+  await page2.route('**/api/method/frappe.**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"message":[]}' }));   /* leave / name lookups answer at once */
   await page2.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
   await page2.route('http://cc.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><div id="t"></div></body></html>' }));
   await page2.goto('http://cc.test/'); const t0 = Date.now();
@@ -268,6 +281,24 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     assert.ok(await v.noOverflow()); await shot(v.page, 'deep-dive-1440'); assert.deepEqual(v.errors, []); await v.ctx.close();
     const w = await open({ width: 390, height: 900 }); await w.idle(); await w.$('.cc-tabs [data-tab=finance]').click(); await w.idle(); await w.$('.cc-seg [data-sub=analysis]').click(); await w.idle();
     assert.ok(await w.noOverflow()); await shot(w.page, 'deep-dive-390'); await w.ctx.close(); ok('deep dive: no overflow at 390px');
+  }
+  /* Signals tab: pillars, filters, status changes, recalculation */
+  {
+    const g = await open({ width: 1440, height: 1000 }, { roles: ['CEO'] }); await g.idle();
+    await g.$('.cc-tabs [data-tab=signals]').click(); await g.idle();
+    let tx = await g.$('.cc-view').innerText();
+    assert.match(tx, /Reports & Dashboards[\s\S]*Predictive Alerts[\s\S]*Risks\s*2[\s\S]*Opportunities\s*1[\s\S]*Anomalies\s*1[\s\S]*Recommendations[\s\S]*Action suggestions\s*1[\s\S]*Cost optimisation\s*1/);
+    assert.equal(await g.$('.cc-sig').count(), 6); assert.match(tx, /1 rules could not run: slow_stock/); ok('signals: three pillars with counts, 6 open signals, failed rule named');
+    await g.$('.cc-pillar-r[data-sig-kind=Risk]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 2); assert.match(await g.$('.cc-sig').first().innerText(), /Gulf Steel[\s\S]*Why:[\s\S]*Suggested: Do something/);
+    await g.$('[data-sig-dept]').selectOption('operations'); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); await g.$('[data-sig-dept]').selectOption(''); ok('filters: kind from the pillar, department select');
+    await g.$('.cc-sig [data-sig-set="s1|Actioned"]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); assert.ok(g.log.some(x => x[0] === 'signals' && x[1] === 'set_status' && x[2] === 's1' && x[3] === 'Actioned'));
+    await g.$('[data-sig-handled]').click(); await g.idle(); assert.match(await g.$('.cc-view').innerText(), /Gulf Steel[\s\S]*Actioned|Actioned[\s\S]*Gulf Steel/); assert.ok(await g.$('[data-sig-set="s1|Open"]').count()); ok('actioned signal leaves the open list, appears under handled with Reopen');
+    await g.$('[data-sig-refresh]').click(); await g.idle(); assert.ok(g.log.some(x => x[0] === 'signals' && x[1] === 'refresh')); assert.doesNotMatch(await g.$('.cc-view').innerText(), /could not run/); ok('recalculate calls refresh and shows the new run');
+    assert.ok(await g.noOverflow()); await shot(g.page, 'signals-1440'); assert.deepEqual(g.errors, []); await g.ctx.close();
+    const v = await open({ width: 390, height: 900 }, { roles: ['CEO Command Center Viewer'] }); await v.idle(); await v.$('.cc-tabs [data-tab=signals]').click(); await v.idle();
+    assert.equal(await v.$('[data-sig-set]').count(), 0); assert.ok(await v.noOverflow()); await shot(v.page, 'signals-390'); await v.ctx.close(); ok('viewer: read-only signals (no status buttons), no overflow at 390px');
+    const f = await open({ width: 1440, height: 900 }, { signalsFail: true }); await f.idle(); await f.$('.cc-tabs [data-tab=signals]').click(); await f.page.waitForTimeout(1500);
+    assert.match(await f.$('.cc-state').first().innerText(), /restricted to the CEO's team/); await f.ctx.close(); ok('signals refused: the server message is shown');
   }
   /* Management Insights + Reports: CEO role only */
   {
