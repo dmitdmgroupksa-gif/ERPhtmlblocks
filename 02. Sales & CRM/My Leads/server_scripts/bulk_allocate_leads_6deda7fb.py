@@ -6,7 +6,7 @@
 # ============================================================
 
 ALLOWED_ROLES = ["Lead Allocation Coordinator", "System Manager"]
-SALES_ROLES = ["Salesman"]  # eligible to RECEIVE leads (2026-11-30: Salesman role only)
+SALES_ROLES = ["Sales User", "Salesman"]  # eligible to RECEIVE leads: either role
 
 authorized = bool(frappe.get_all(
     "Has Role",
@@ -22,12 +22,12 @@ if not authorized and not str(frappe.form_dict.get("action") or "").startswith("
 
 
 def eligible_salespersons(txt=None, start=0, page_len=0):
-    # 2026-11-30 v5: eligible recipient = an enabled, non-group Sales Person whose Employee is Active and linked to an
-    # enabled User holding the "Salesman" role (directly or via the user's Role Profile); exactly ONE such Employee per
-    # user (Lead Allocation.sales_person stores the Employee ID). v4 also accepted Sales User and Lead Sales User.
+    # 2026-11-30 v4: eligible recipient = an enabled, non-group Sales Person whose Employee is Active and linked to an
+    # enabled User holding a role that opens My Leads ("Sales User", "Salesman" or "Lead Sales User", directly or via the
+    # user's Role Profile); exactly ONE such Employee per user (Lead Allocation.sales_person stores the Employee ID).
     # v3 accepted any user with Sales User / Salesman, but Sales User is also given to accounts, admin and finance staff,
     # so they appeared in the allocation search.
-    recv_roles = SALES_ROLES
+    recv_roles = SALES_ROLES + ["Lead Sales User"]
     sp_emps = [d.employee for d in frappe.get_all("Sales Person", filters={"enabled": 1, "is_group": 0, "employee": ["is", "set"]}, fields=["employee"], limit_page_length=0)]
     if not sp_emps:
         return []
@@ -698,7 +698,7 @@ else:
     if salesperson_user:
         elig = [r for r in eligible_salespersons() if r["user"] == salesperson_user]
         if not elig:
-            frappe.throw("The selected salesperson <b>" + str(salesperson_user) + "</b> is not eligible (needs an enabled user with the Salesman role, an enabled Sales Person record and exactly one Active Employee record).")
+            frappe.throw("The selected salesperson <b>" + str(salesperson_user) + "</b> is not eligible (needs an enabled user with Sales User or Salesman role and exactly one Active Employee record).")
         sp_emp = frappe.get_all("Employee", filters={"user_id": salesperson_user, "status": "Active"}, fields=["name"], limit_page_length=2)
         if not sp_emp:
             frappe.throw("The selected salesperson <b>" + str(salesperson_user) + "</b> has no Active Employee record linked to their user, so leads cannot be allocated to them. Please link an Employee (User ID) first.")
@@ -744,7 +744,7 @@ else:
 
     eligible_ids = [e["name"] for e in eligible_salespersons()]
     if sales_person not in eligible_ids:
-        frappe.throw("Sales Person <b>" + str(sales_person) + "</b> is not an eligible salesperson (must be an Active Employee linked to an enabled user with the Salesman role and an enabled Sales Person record).")
+        frappe.throw("Sales Person <b>" + str(sales_person) + "</b> is not an eligible salesperson (must be an Active Employee linked to an enabled user with the Sales User or Salesman role).")
 
 
     # ------------------------------------------------------------
