@@ -540,5 +540,25 @@
 .cc .cc-links { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
 .cc .cc-linkcard { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); text-decoration: none; min-width: 0; }
 .cc .cc-linkcard b { font-weight: 600; overflow-wrap: anywhere; }
+/* Reports tab: report cards with a small preview chart */
+.cc .cc-rcard { gap: 4px; }
+.cc .cc-spark { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--grid); min-width: 0; }
+.cc .cc-spark-h { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.cc .cc-spark-h b { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cc .cc-spark-h small, .cc .cc-spark-c { font-size: 11.5px; color: var(--ink-3); }
+.cc .cc-spark-g { display: block; width: 100%; height: 36px; }
+.cc .cc-spark-g rect { fill: var(--line-2); }
+.cc .cc-spark-g rect.k { fill: var(--royal); }
+.cc .cc-spark-g rect.p { fill: var(--royal); opacity: .35; }
+.cc .cc-spark-g line.tg { stroke: var(--amber); stroke-width: 1.2; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+.cc .cc-spark-rows { display: grid; gap: 3px; }
+.cc .cc-spark-row { display: grid; grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 11.5px; }
+.cc .cc-spark-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.cc .cc-spark-t { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; }
+.cc .cc-spark-t i { display: block; height: 100%; background: var(--royal); border-radius: 3px; }
+.cc .cc-spark-t i.bad { background: var(--red); }
+.cc .cc-spark-v { font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+.cc .cc-spark-na { font-size: 11.5px; margin-top: 6px; }
+.cc .cc-spark-sk { display: block; height: 58px; margin-top: 6px; border-radius: var(--r-sm); background: var(--paper-2); }
 .cc .cc-linkcard:hover, .cc .cc-linkcard:focus-visible { border-color: var(--royal); background: var(--royal-soft); color: var(--royal-ink); text-decoration: none; }
 @container cc (max-width: 520px) { .cc .cc-ins-bar .cc-att-b { display: none; } .cc .cc-ins-2 { grid-template-columns: 1fr; } }

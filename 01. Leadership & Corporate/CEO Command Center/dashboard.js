@@ -16,7 +16,7 @@
   host._ccDispose = () => { disposed = true; gen++; clearTimeout(searchTimer); controller.abort(); };
 
   const API = 'ceo_command_center_api';
-  const STORE = 'cc-v2-state', CACHE = 'cc-v3-cache';
+ const STORE = 'cc-v2-state', CACHE = 'cc-v10-cache';
   const DEPTS = [['sales', 'Sales'], ['procurement', 'Procurement'], ['finance', 'Finance'], ['people', 'People & Admin'], ['projects', 'Projects'], ['operations', 'Operations'],
     ['manufacturing', 'Manufacturing'], ['it', 'IT & Assets'], ['legal', 'Legal & Compliance'], ['dmcc', 'DMCC']];   // same as the API's DEPTS; replaced by bootstrap
   const DEPT_TEXT = {
@@ -106,6 +106,16 @@
   };
   const UI = { pop: null, fd: null, fs: '', cal: null };   // open popover, filter draft, company search, calendar draft
   Object.assign(AR, {"Management Insights": "رؤى الإدارة", "Reports": "التقارير", "As of": "حتى", "the end of the selected period": "نهاية الفترة المحددة", "Sales year to date": "المبيعات منذ بداية السنة", "vs last year": "مقابل العام الماضي", "target to date": "الهدف حتى تاريخه", "Collected": "المحصّل", "Year to date": "منذ بداية السنة", "Receivables outstanding": "الذمم المدينة القائمة", "invoices": "فاتورة", "Cash & bank": "النقد والبنوك", "Bank": "البنك", "Cash": "النقد", "Stock value": "قيمة المخزون", "Purchased": "المشتريات", "to bill": "للفوترة", "Sales by month": "المبيعات حسب الشهر", "vs": "مقابل", "Month": "الشهر", "Change": "التغير", "same period": "الفترة نفسها", "Company target": "هدف الشركة", "Locations: achieved vs target": "المواقع: المحقق مقابل الهدف", "Location": "الموقع", "Monthly target": "الهدف الشهري", "Month %": "نسبة الشهر", "Previous month": "الشهر السابق", "YTD %": "نسبة السنة", "Sales orders": "أوامر البيع", "New orders": "أوامر جديدة", "Fully invoiced": "مفوترة بالكامل", "Pending billing": "بانتظار الفوترة", "Closed": "مغلقة", "Payments": "المدفوعات", "Paid out": "المدفوع", "Suppliers": "الموردون", "Employees": "الموظفون", "payments": "دفعة", "Petty cash": "العهدة النقدية", "cash accounts, credits": "حسابات النقد، الدائن", "Cash & bank accounts": "حسابات النقد والبنوك", "Account": "الحساب", "Opening": "الافتتاحي", "In": "وارد", "Out": "صادر", "Closing": "الختامي", "Management reports": "تقارير الإدارة", "Sales, targets & collections": "المبيعات والأهداف والتحصيل", "Form / list": "نموذج / قائمة", "Chart dashboard": "لوحة رسوم", "Report": "تقرير", "Jan": "يناير", "Feb": "فبراير", "Mar": "مارس", "Apr": "أبريل", "May": "مايو", "Jun": "يونيو", "Jul": "يوليو", "Aug": "أغسطس", "Sep": "سبتمبر", "Oct": "أكتوبر", "Nov": "نوفمبر", "Dec": "ديسمبر"});
+  Object.assign(AR, { 'Preview unavailable': 'المعاينة غير متاحة', 'expired': 'منتهية', 'in the next 6 months': 'خلال الأشهر الستة القادمة', 'total': 'الإجمالي', 'of target': 'من المستهدف',
+    'Report previews could not be loaded:': 'تعذر تحميل معاينات التقارير:', 'Previews as of': 'المعاينات حتى', 'Not due': 'غير مستحق', 'Other': 'أخرى', 'Expired': 'منتهية',
+    'Sales per month, last 12 months (before VAT)': 'المبيعات شهريًا، آخر 12 شهرًا (قبل الضريبة)', 'Sales per month against the company target (250M a year)': 'المبيعات شهريًا مقابل مستهدف الشركة (250 مليون سنويًا)',
+    'Sales per week, last 12 weeks (before VAT)': 'المبيعات أسبوعيًا، آخر 12 أسبوعًا (قبل الضريبة)', 'Invoices submitted per week, last 12 weeks': 'الفواتير المعتمدة أسبوعيًا، آخر 12 أسبوعًا',
+    'Customer receipts per week, last 12 weeks (VAT included)': 'تحصيلات العملاء أسبوعيًا، آخر 12 أسبوعًا (شاملة الضريبة)', 'Customer receipts per month, last 12 months (VAT included)': 'تحصيلات العملاء شهريًا، آخر 12 شهرًا (شاملة الضريبة)',
+    'Purchase orders placed per month, last 12 months (before VAT)': 'أوامر الشراء شهريًا، آخر 12 شهرًا (قبل الضريبة)', 'Purchase requests raised per week, last 12 weeks': 'طلبات الشراء أسبوعيًا، آخر 12 أسبوعًا',
+    'Receivables by days past due date': 'الذمم المدينة حسب أيام التأخير', 'Sales this year by item department': 'مبيعات هذا العام حسب قسم الصنف', 'Sales this year by salesperson location': 'مبيعات هذا العام حسب موقع المندوب',
+    'Commercial registrations: expired, then expiring per month': 'السجلات التجارية: المنتهية ثم المنتهية شهريًا', 'Facility contracts and licences: expired, then expiring per month': 'عقود وتراخيص المرافق: المنتهية ثم المنتهية شهريًا',
+    'Approval requests raised per week, last 12 weeks': 'طلبات الموافقة أسبوعيًا، آخر 12 أسبوعًا', 'Submittal requests raised per week, last 12 weeks': 'طلبات التقديم أسبوعيًا، آخر 12 أسبوعًا',
+    'Daily visit tasks recorded per week, last 12 weeks': 'مهام الزيارات المسجلة أسبوعيًا، آخر 12 أسبوعًا', 'Employees who checked in per day, last 14 days': 'الموظفون الذين سجلوا الحضور يوميًا، آخر 14 يومًا' });
   const t = s => (S.lang === 'ar' && AR[s]) || s;
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const today = () => frappe.datetime.get_today();
@@ -184,8 +194,25 @@
   const isCEO = () => ((window.frappe && frappe.user_roles) || []).some(r => r === 'CEO' || r === 'Finance Manager');
   const EXTRA_TABS = () => (isCEO() ? [['insights', 'Management Insights'], ['reports', 'Reports']] : []);
   const REPORT_LINKS = [["Management reports", "Report", "Monthly Sales Report - Individual"], ["Management reports", "Report", "Customer Payment History"], ["Management reports", "Report", "Brand wise Target"], ["Management reports", "DocType", "Weekly Sales Report"], ["Management reports", "DocType", "Sales person weekly collection - Invoice wise"], ["Management reports", "Report", "PO Analysis Report - SYSS"], ["Management reports", "Report", "Approvals Report"], ["Management reports", "Report", "CR Expiry Report"], ["Management reports", "Report", "Inventory Replenishment Report 2026"], ["Management reports", "Report", "Submittals Report"], ["Management reports", "Report", "Facility Rent Expiry Report"], ["Sales, targets & collections", "Dashboard", "Collection Analysis Dashboard"], ["Sales, targets & collections", "Report", "ERP Employees Activity Reports copy"], ["Sales, targets & collections", "Report", "Daily Visits Task Report"], ["Sales, targets & collections", "Report", "DM sales Reports All Locations % Wise"], ["Sales, targets & collections", "Report", "Salesperson Attendance Today"], ["Sales, targets & collections", "Dashboard", "Department Wise Revenue breakdown"], ["Sales, targets & collections", "Report", "Sales Report - Department wise"], ["Sales, targets & collections", "Report", "Sales Report - Department wise Dated"], ["Sales, targets & collections", "Report", "Sales Vs Target VS Collection Analysis Manual Date"], ["Sales, targets & collections", "Report", "DM Sales Report - Monthlyyy"], ["Sales, targets & collections", "Report", "DM - Outstanding - As Per Submitted Days and Payment Terms - Due Date"], ["Sales, targets & collections", "Report", "Sales Vs Target VS Collection Analysis"], ["Sales, targets & collections", "Report", "DM - Outstanding - As Per Submitted Days and Payment Terms - Posting Date"], ["Sales, targets & collections", "Report", "DM Sales Report - Month Wise"], ["Sales, targets & collections", "Report", "Weekly Collection Invoice Summary Report"]];
+  /* Report card previews: one small series per card (server script ceo_report_sparks). The links still work if it fails. */
+  const REPORT_SPARK = { 'Monthly Sales Report - Individual': 'sales_m', 'Customer Payment History': 'receipts_w', 'Brand wise Target': 'target_m', 'Weekly Sales Report': 'sales_w',
+    'Sales person weekly collection - Invoice wise': 'receipts_w', 'PO Analysis Report - SYSS': 'po_m', 'Approvals Report': 'approvals_w', 'CR Expiry Report': 'cr_exp',
+    'Inventory Replenishment Report 2026': 'mr_w', 'Submittals Report': 'submittals_w', 'Facility Rent Expiry Report': 'fac_exp', 'Collection Analysis Dashboard': 'receipts_m',
+    'ERP Employees Activity Reports copy': 'si_w', 'Daily Visits Task Report': 'visits_w', 'DM sales Reports All Locations % Wise': 'loc_ytd', 'Salesperson Attendance Today': 'checkin_d',
+    'Department Wise Revenue breakdown': 'dept_ytd', 'Sales Report - Department wise': 'dept_ytd', 'Sales Report - Department wise Dated': 'dept_ytd',
+    'Sales Vs Target VS Collection Analysis Manual Date': 'target_m', 'Sales Vs Target VS Collection Analysis': 'target_m', 'DM Sales Report - Monthlyyy': 'sales_m',
+    'DM - Outstanding - As Per Submitted Days and Payment Terms - Due Date': 'ar_age', 'DM - Outstanding - As Per Submitted Days and Payment Terms - Posting Date': 'ar_age',
+    'DM Sales Report - Month Wise': 'sales_m', 'Weekly Collection Invoice Summary Report': 'receipts_w' };
+  async function reportSparks() {
+    try {
+      const res = await fetch('/api/method/ceo_report_sparks', { method: 'POST', credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
+      let j = null; try { j = await res.json(); } catch (e) { /* non-JSON */ }
+      if (!res.ok || !j || !j.message) throw new Error('HTTP ' + res.status);
+      return { links: REPORT_LINKS, sparks: j.message };
+    } catch (e) { if (e && e.name === 'AbortError') throw e; return { links: REPORT_LINKS, sparks: null, sparkErr: String(e && e.message || e) }; }
+  }
   async function call(action, args) {
-    if (action === 'reports') return { links: REPORT_LINKS };
+    if (action === 'reports') return reportSparks();
     const body = new URLSearchParams(Object.assign({ action, company: S.company || '', window: String(S.window), from_date: S.from, to_date: S.to }, args || {}));
     const res = await fetch('/api/method/' + (action === 'insights' ? 'ceo_management_insights' : API), { method: 'POST', body, credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
     let data = null;
@@ -198,6 +225,104 @@
     }
     return data.message;
   }
+  /* Leave Applications: show the document's Leave Approver as Owner instead of the logged-in user. */
+  /* Show people's names instead of email IDs. Leave Applications show the Leave Approver as Owner. */
+    /* Leave requests: shown only to the HR Manager and Leave Approver named on each application.
+     Emails are shown as people's names. */
+  const LA = new Map();      // Leave Application -> approver name or email
+  const LAOK = new Map();    // Leave Application -> may this user see it?
+  const NM = new Map();      // email -> full name
+  const TRIED = new Set();   // emails already looked up
+  const EMAIL = /[^\s,;:<>()"']+@[^\s,;:<>()"']+\.[A-Za-z]{2,}/g;
+  const fromMail = m => String(m).split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  function person(v) {
+    return String(v == null ? '' : v).replace(EMAIL, m => NM.get(m.toLowerCase()) || fromMail(m));
+  }
+  const isLeave = a => a && a.doctype === 'Leave Application' && a.name && !a.bundle;
+  const canSee = a => !a || a.doctype !== 'Leave Application' || LAOK.get(a.name) === true;
+  function leaveRows(d) {
+    const out = [];
+    if (!d) return out;
+    ['rows', 'items', 'upcoming'].forEach(k => { if (Array.isArray(d[k])) out.push(...d[k]); });
+    if (d.top) Object.keys(d.top).forEach(g => out.push(...(d.top[g] || [])));
+    return out.filter(isLeave);
+  }
+  function applyLeaveOwner(d) {
+    leaveRows(d).forEach(a => {
+      const v = LA.get(a.name);
+      if (v) { a.owner = v; a.owner_basis = 'Leave Approver'; a.unowned = false; }
+    });
+  }
+  function hideLeave(d) {
+    if (!d) return;
+    ['rows', 'items', 'upcoming'].forEach(k => { if (Array.isArray(d[k])) d[k] = d[k].filter(canSee); });
+    Object.keys(d.top || {}).forEach(g => {
+      const before = (d.top[g] || []).length;
+      d.top[g] = (d.top[g] || []).filter(canSee);
+      if (d.counts_by_group) d.counts_by_group[g] = Math.max(0, (d.counts_by_group[g] || 0) - (before - d.top[g].length));
+    });
+  }
+  async function getList(doctype, filters, fields) {
+    try {
+      const r = await post('frappe.client.get_list', { doctype, filters: JSON.stringify(filters), fields: JSON.stringify(fields), limit_page_length: '500' });
+      return Array.isArray(r) ? r : [];   /* anything else would stop every view from rendering */
+    } catch (e) { console.warn('CEO Command Centre: cannot read ' + doctype + ': ' + e.message); return []; }
+  }
+  /* find the field labelled "HR Manager" on Leave Application */
+  async function hrField() {
+    try {
+      await frappe.model.with_doctype('Leave Application');
+      const f = frappe.get_meta('Leave Application').fields.find(x =>
+        String(x.label || '').trim() === 'HR Manager' && !['Section Break', 'Column Break', 'HTML'].includes(x.fieldtype));
+      if (f) return f.fieldname;
+      console.warn('CEO Command Centre: HR Manager field not found');
+    } catch (e) { console.warn('CEO Command Centre: cannot load Leave Application fields: ' + e.message); }
+    return null;
+  }
+  /* IDs that identify the logged-in user's Employee record */
+  async function myEmployeeIds() {
+    const rows = await getList('Employee', [['user_id', '=', me()]], ['name', 'employee_number']);
+    return rows.flatMap(r => [r.name, r.employee_number]).filter(Boolean).map(v => String(v).trim().toLowerCase());
+  }
+  /* matches "100486", "100486 - Omar Saleh" or the user's email */
+  function isMe(value, ids) {
+    const v = String(value || '').trim().toLowerCase();
+    if (!v) return false;
+    return v === me().toLowerCase() || ids.some(id => v === id || (v.startsWith(id) && /^\s*-/.test(v.slice(id.length))));
+  }
+  function findEmails(x, out) {
+    if (typeof x === 'string') (x.match(EMAIL) || []).forEach(m => out.add(m.toLowerCase()));
+    else if (x && typeof x === 'object') Object.values(x).forEach(v => findEmails(v, out));
+    return out;
+  }
+  async function enrichLeave(d) {
+    const names = [...new Set(leaveRows(d).map(a => a.name))].filter(n => !LAOK.has(n));
+    if (names.length) {
+      const [hr, ids] = await Promise.all([hrField(), myEmployeeIds()]);
+      const fields = ['name', 'leave_approver', 'leave_approver_name'].concat(hr ? [hr] : []);
+      for (let i = 0; i < names.length; i += 200) {
+        const rows = await getList('Leave Application', [['name', 'in', names.slice(i, i + 200)]], fields);
+        rows.forEach(x => {
+          LAOK.set(x.name, isMe(x.leave_approver, ids) || (!!hr && isMe(x[hr], ids)));
+          const v = x.leave_approver_name || x.leave_approver; if (v) LA.set(x.name, v);
+        });
+      }
+    }
+    applyLeaveOwner(d);
+    hideLeave(d);
+    const emails = [...findEmails(d, new Set())].filter(m => !TRIED.has(m));
+    for (let i = 0; i < emails.length; i += 200) {
+      const part = emails.slice(i, i + 200);
+      const users = await getList('User', [['name', 'in', part]], ['name', 'full_name']);
+      users.forEach(u => { if (u.full_name && !u.full_name.includes('@')) NM.set(u.name.toLowerCase(), u.full_name); });
+      const miss = part.filter(m => !NM.has(m));
+      if (miss.length) {
+        const staff = await getList('Employee', [['user_id', 'in', miss]], ['user_id', 'employee_name']);
+        staff.forEach(e => { if (e.employee_name) NM.set(e.user_id.toLowerCase(), e.employee_name); });
+      }
+      part.forEach(m => TRIED.add(m));
+    }
+  }
   const INFLIGHT = new Map();   // one request per view and scope, shared by loads and prefetches
   function view(tab) {
     if (tab === 'overview') return { action: 'overview', args: {}, get: () => S.overview, set: d => { S.overview = d; } };
@@ -208,7 +333,7 @@
   function fetchView(tab) {
     const v = view(tab), k = ckey(v.action, v.args.department), scope = key();
     if (INFLIGHT.has(k)) return INFLIGHT.get(k);
-    const p = call(v.action, v.args).then(d => { d._key = scope; if (scope === key()) { v.set(d); cachePut(k, d); } return d; }).finally(() => INFLIGHT.delete(k));
+   const p = call(v.action, v.args).then(async d => { await enrichLeave(d); d._key = scope; if (scope === key()) { v.set(d); cachePut(k, d); } return d; }).finally(() => INFLIGHT.delete(k));
     INFLIGHT.set(k, p); return p;
   }
   function fresh(tab) { const d = view(tab).get(); return d && d._key === key() && !d._stale; }
@@ -260,8 +385,9 @@
     const my = gen, request = ++queueGen, sp = Math.floor(S.page * 25 / 100), sig = [S.group, S.severity, S.q, key(), sp].join('|');
     if (S.allRows && S.allRows.sig === sig && !S.allRows.error) { render(); return; }
     S.allRows = { busy: true, rows: S.allRows?.rows || [], total: S.allRows?.total || 0, sig }; render();
-    try {
+        try {
       const d = await call('actions', { group: S.group || '', severity: S.severity || '', q: S.q || '', page: String(sp), page_size: '100' });
+      await enrichLeave(d);
       if (my !== gen || request !== queueGen || disposed || !S.queueAll) return;
       S.allRows = { busy: false, rows: d.rows, total: d.total, sig, sp };
     } catch (e) {
@@ -484,11 +610,44 @@
     h += '<p class="cc-basis">' + esc(t('Sales are submitted Sales Invoices before VAT, returns net. Collected = customer receipts (Payment Entry, VAT included). Paid out = Payment Entries of type Pay. Petty cash = credits on cash accounts. Cash & bank = ledger balance of every Bank and Cash account. Stock value = current stock value in all warehouses.')) + '</p>';
     return h;
   }
+  function sparkLabel(l) { return /^\d{4}-\d{2}$/.test(l) ? t(MONTHS[Number(l.slice(5, 7)) - 1]) + ' ' + l.slice(0, 4) : /^\d{4}-\d{2}-\d{2}$/.test(l) ? fmtD(l, 0) : t(l); }
+  function sparkVal(s, v) { return s.unit === 'SAR' ? money(v, 'SAR', 1) : '<bdi class="ltr">' + n0(v) + '</bdi>'; }
+  /* bars: 12 periods, the last one still running (drawn lighter); headline = last complete period vs the one before.
+     cats: largest groups as horizontal bars; expiry series lead with the expired count. */
+  function reportSpark(d, key) {
+    if (!key) return '';
+    const s = d.sparks && d.sparks.series && d.sparks.series[key];
+    if (!s) return d.sparks || d.sparkErr ? '<span class="cc-spark-na muted">' + t('Preview unavailable') + '</span>' : '<span class="cc-spark-sk" aria-hidden="true"></span>';
+    const v = s.values || [], L = s.labels || [];
+    if (s.kind === 'cats') {
+      if (s.months) {
+        const soon = v.slice(1).reduce((a, b) => a + b, 0);
+        return '<span class="cc-spark"><span class="cc-spark-h"><b class="' + (v[0] ? 'cc-neg' : '') + '">' + n0(v[0]) + ' ' + t('expired') + '</b><small>' + n0(soon) + ' ' + t('in the next 6 months') + '</small></span>'
+          + sparkBars(v.slice(1), L.slice(1), null, -1, s) + '<small class="cc-spark-c">' + esc(t(s.caption)) + '</small></span>';
+      }
+      const tot = v.reduce((a, b) => a + b, 0), mx = Math.max(1, ...v);
+      return '<span class="cc-spark"><span class="cc-spark-h"><b>' + sparkVal(s, tot) + '</b><small>' + t('total') + '</small></span><span class="cc-spark-rows">'
+        + v.slice(0, 6).map((x, i) => '<span class="cc-spark-row"><span class="cc-spark-l" title="' + esc(t(L[i])) + '">' + esc(t(L[i])) + '</span><span class="cc-spark-t"><i class="' + (s.bad_from != null && i >= s.bad_from ? 'bad' : '') + '" style="width:' + (100 * x / mx).toFixed(1) + '%"></i></span><span class="cc-spark-v">' + sparkVal(s, x) + '</span></span>').join('')
+        + '</span><small class="cc-spark-c">' + esc(t(s.caption)) + '</small></span>';
+    }
+    const n = v.length, last = v[n - 2], prev = v[n - 3];
+    const head = s.target ? '<b>' + pct(100 * last / s.target) + '</b><small>' + t('of target') + ' · ' + esc(sparkLabel(L[n - 2])) + '</small>'
+      : '<b>' + sparkVal(s, last) + '</b><small>' + esc(sparkLabel(L[n - 2])) + ' · ' + chg(last, prev) + '</small>';
+    return '<span class="cc-spark"><span class="cc-spark-h">' + head + '</span>' + sparkBars(v, L, s.target, n - 1, s) + '<small class="cc-spark-c">' + esc(t(s.caption)) + '</small></span>';
+  }
+  function sparkBars(v, L, target, partial, s) {
+    const W = 120, H = 34, n = Math.max(1, v.length), mx = Math.max(1, target || 0, ...v), bw = W / n, fmt = x => (s.unit === 'SAR' ? Math.round(x).toLocaleString('en') + ' SAR' : String(x));
+    const desc = v.map((x, i) => sparkLabel(L[i]) + ' ' + fmt(x)).join(', '), ty = target ? (H - (H - 2) * target / mx).toFixed(2) : 0;
+    return '<svg class="cc-spark-g" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + esc(t(s.caption) + ': ' + desc) + '">'
+      + v.map((x, i) => { const h = Math.max(x ? 1.5 : 0, (H - 2) * x / mx); return '<rect class="' + (i === partial ? 'p' : partial === n - 1 && i === n - 2 ? 'k' : '') + '" x="' + (i * bw + 1).toFixed(2) + '" y="' + (H - h).toFixed(2) + '" width="' + Math.max(1, bw - 2).toFixed(2) + '" height="' + h.toFixed(2) + '"><title>' + esc(sparkLabel(L[i]) + ': ' + fmt(x)) + '</title></rect>'; }).join('')
+      + (target ? '<line class="tg" x1="0" x2="' + W + '" y1="' + ty + '" y2="' + ty + '"/>' : '') + '</svg>';
+  }
   function reportsTab() {
     const d = S.reports || { links: REPORT_LINKS }, groups = {};
+    const note = d.sparkErr ? '<div class="cc-note warn">' + esc(t('Report previews could not be loaded:')) + ' ' + esc(d.sparkErr) + '</div>' : '';
     d.links.forEach(x => { (groups[x[0]] = groups[x[0]] || []).push(x); });
     const url = (ty, n) => ty === 'DocType' ? '/app/' + String(n).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : ty === 'Dashboard' ? '/app/dashboard-view/' + encodeURIComponent(n) : '/app/query-report/' + encodeURIComponent(n);
-    return '<p class="cc-basis">' + esc(t('ERP reports from the former Management Reports and Sales Comparison workspaces. Each report keeps its own ERP permissions.')) + '</p>' + Object.keys(groups).map(g => panel(t(g), '<div class="cc-links">' + groups[g].map(x => '<a class="cc-linkcard" href="' + esc(url(x[1], x[2])) + '"><b>' + esc(x[2]) + '</b><span class="muted">' + esc(t(x[1] === 'DocType' ? 'Form / list' : x[1] === 'Dashboard' ? 'Chart dashboard' : 'Report')) + '</span></a>').join('') + '</div>', n0(groups[g].length))).join('');
+    return '<p class="cc-basis">' + esc(t('ERP reports from the former Management Reports and Sales Comparison workspaces. Each report keeps its own ERP permissions.')) + (d.sparks ? ' ' + esc(t('Previews as of')) + ' ' + fmtDate(d.sparks.asof) + '.' : '') + '</p>' + note + Object.keys(groups).map(g => panel(t(g), '<div class="cc-links">' + groups[g].map(x => '<a class="cc-linkcard cc-rcard" href="' + esc(url(x[1], x[2])) + '"><b>' + esc(x[2]) + '</b><span class="muted">' + esc(t(x[1] === 'DocType' ? 'Form / list' : x[1] === 'Dashboard' ? 'Chart dashboard' : 'Report')) + '</span>' + reportSpark(d, REPORT_SPARK[x[2]]) + '</a>').join('') + '</div>', n0(groups[g].length))).join('');
   }
 
   /* ───────── Department tab ───────── */
@@ -846,6 +1005,16 @@
   }
 
   /* ───────── Render (focus is kept across repaints through data-fk) ───────── */
+    /* replace every email shown on screen with the user's name */
+  function showNames() {
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement.closest('textarea')) continue;
+      const next = person(node.nodeValue);
+      if (next !== node.nodeValue) node.nodeValue = next;
+    }
+  }
   let lastTab = null;
   /* ERP's sticky top bar and page title bar stay above anything this block draws (the Workspace editor is its own layer,
      z-index 1), so the drawer and dialogs start below them: --erp-top on the block holds their bottom edge (0 outside ERP). */
@@ -897,6 +1066,7 @@
       : 'Read-only. Actions include all open work regardless of the performance period. Unavailable, restricted or unconfigured sources are labelled, never shown as zero. Policy ' + esc(S.boot?.policy?.version || '') + ': stalled = ' + esc(S.boot?.policy?.stale_days || 14) + ' days without change; receivables follow-up after ' + esc(S.boot?.policy?.ar_followup_days || 60) + ' days overdue.';
     const layer = S.tab === 'approvals' ? apDrawer() + apModal() + (AP.toast ? '<div class="ap-toast" role="status">' + esc(AP.toast) + '</div>' : '') : drawer();
     host.innerHTML = '<div class="cc-app">' + toolbar() + chips() + tabs() + '<div class="cc-sheet" role="tabpanel" id="cc-panel" aria-labelledby="cc-tab-' + S.tab + '">' + notes + body + '<p class="cc-footnote">' + foot + '</p></div></div><div class="cc-layer">' + layer + '</div>';
+        showNames();
     const dialog = host.querySelector('.ap-modal') || host.querySelector('.cc-drawer');
     syncErpTop(); if (UI.pop) fitPop();
     if (dialog) {

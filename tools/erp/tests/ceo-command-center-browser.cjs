@@ -12,6 +12,13 @@ const SHOTS = process.env.CEO_SHOTS || path.resolve(__dirname, '../../../.local/
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const SRC = { html: fs.readFileSync(base + 'dashboard.html', 'utf8'), css: fs.readFileSync(base + 'dashboard.css', 'utf8'), js: fs.readFileSync(base + 'dashboard.js', 'utf8') };
 
+/* synthetic Reports tab previews (shape of ceo_report_sparks): 12 months, the last one still running */
+const SPK_M = ['2025-12', '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'];
+const SPARKS = { asof: '2026-11-30', errors: {}, series: {
+  sales_m: { kind: 'bars', unit: 'SAR', labels: SPK_M, values: [5, 6, 7, 6, 5, 6, 7, 6, 7, 6, 5000000, 1000000], caption: 'Sales per month, last 12 months (before VAT)' },
+  target_m: { kind: 'bars', unit: 'SAR', labels: SPK_M, values: [5, 6, 7, 6, 5, 6, 7, 6, 7, 6, 5000000, 1000000], target: 20000000, caption: 'Sales per month against the company target (250M a year)' },
+  ar_age: { kind: 'cats', unit: 'SAR', labels: ['Not due', '1–30', '31–60', '61–90', '90+'], values: [100, 200, 300, 400, 4000000], bad_from: 3, caption: 'Receivables by days past due date' },
+  cr_exp: { kind: 'cats', unit: 'count', labels: ['Expired', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04'], values: [2, 0, 1, 0, 0, 1, 0], months: 1, caption: 'Commercial registrations: expired, then expiring per month' } } };
 /* synthetic Management Insights payload (shape of ceo_management_insights) */
 const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_month: ['2026-10-01', '2026-10-31'], ytd_from: '2026-01-01', ly_window: ['2025-01-01', '2025-11-17'], company: '', currency: 'SAR', months_elapsed: 11 },
   sales: { month: 3000000, prev_month: 6000000, ytd: 60000000, ly_ytd: 80000000, ytd_target: 250000000, ytd_target_to_date: 229166667, months: Array.from({ length: 12 }, (_, i) => ({ month: i + 1, current: i < 11 ? 5000000 + i * 100000 : null, previous: 7000000 })) },
@@ -30,7 +37,16 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     const page = await ctx.newPage(), errors = [], log = [];
     page.on('pageerror', e => errors.push(e.message));
     page.writes = []; page.ctl = { delay: 0, fail: null };
-    await page.route('**/api/method/frappe.**', r => { const q = new URLSearchParams(r.request().postData()); page.writes.push([r.request().url().split('/').pop(), q.get('action') || q.get('content')]); r.fulfill({ status: 200, contentType: 'application/json', body: '{"message":{}}' }); });
+    await page.route('**/api/method/frappe.**', r => {
+      const q = new URLSearchParams(r.request().postData()), m = r.request().url().split('/').pop();
+      /* leave visibility lookup (live edit of 30 Nov): the CEO is the Leave Approver on every fixture leave, so none is hidden */
+      if (m === 'frappe.client.get_list' && q.get('doctype') === 'Leave Application') {
+        const names = (JSON.parse(q.get('filters') || '[]').find(f => f[0] === 'name') || [, , []])[2];
+        return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: names.map(n => ({ name: n, leave_approver: 'ceo@example.com', leave_approver_name: 'CEO' })) }) });
+      }
+      if (m === 'frappe.client.get_list') return r.fulfill({ status: 200, contentType: 'application/json', body: '{"message":[]}' });
+      page.writes.push([m, q.get('action') || q.get('content')]); r.fulfill({ status: 200, contentType: 'application/json', body: '{"message":{}}' });
+    });
     await page.route('**/api/method/ceo_command_center_api', async r => {
       const q = new URLSearchParams(r.request().postData()), a = q.get('action'); log.push([a, q.get('company'), q.get('from_date'), q.get('to_date'), q.get('window'), q.get('department'), q.get('page_size'), q.get('q')]);
       const delay = typeof page.ctl.delay === 'function' ? page.ctl.delay(a, q) : page.ctl.delay;
@@ -38,6 +54,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       if (page.ctl.fail && page.ctl.fail(a)) return r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: 'Server busy' })]) }) });
       r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: fx.respond(a, q) }) });
     });
+    await page.route('**/api/method/ceo_report_sparks', r => { log.push(['sparks']); if (opts.sparksFail) return r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: SPARKS }) }); });
     await page.route('**/api/method/ceo_management_insights', r => { log.push(['insights']); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: INSIGHTS }) }); });
     await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
     await page.route('http://cc.test/', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html data-theme="' + (opts.dark ? 'dark' : 'light') + '"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:10px;background:#f3f4f6"><div id="t"></div></body></html>' }));
@@ -232,7 +249,17 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     ok('CEO: Management Insights (sales vs last year, locations vs target, collections, receivables, cash & bank, stock)');
     await c.$('.cc-tabs [data-tab=reports]').click(); await c.idle(); const hrefs = await c.$('.cc-linkcard').evaluateAll(xs => xs.map(x => x.getAttribute('href')));
     assert.ok(hrefs.length >= 20); assert.ok(hrefs.includes('/app/query-report/Approvals%20Report')); assert.ok(hrefs.includes('/app/weekly-sales-report')); assert.ok(hrefs.includes('/app/dashboard-view/Collection%20Analysis%20Dashboard'));
+    const card = n => c.$('.cc-rcard').filter({ hasText: n }).first();
+    assert.equal(await (await card('Monthly Sales Report - Individual')).locator('svg.cc-spark-g rect').count(), 12);
+    assert.match(await (await card('Monthly Sales Report - Individual')).innerText(), /SAR 5M[\s\S]*Oct 2026/); ok('report card: 12-month bars, headline = last complete month');
+    assert.match(await (await card('Sales Vs Target VS Collection Analysis Manual Date')).innerText(), /25\.0%[\s\S]*of target/); assert.equal(await (await card('Sales Vs Target VS Collection Analysis Manual Date')).locator('line.tg').count(), 1); ok('target card: % of the monthly target and a target line');
+    assert.equal(await (await card('Posting Date')).locator('.cc-spark-t i.bad').count(), 2); assert.match(await (await card('Posting Date')).innerText(), /90\+[\s\S]*SAR 4M/); assert.match(await (await card('CR Expiry Report')).innerText(), /2 expired[\s\S]*2 in the next 6 months/); ok('ageing bars flag 61+ days; expiry card leads with the expired count');
+    assert.match(await (await card('Approvals Report')).innerText(), /Preview unavailable/); assert.ok(await c.noOverflow());
     await shot(c.page, 'reports-en-1440'); assert.deepEqual(c.errors, []); await c.ctx.close(); ok('CEO: Reports tab links the ' + hrefs.length + ' working reports of the old Management Reports / Sales Comparison workspaces');
+    const f = await open({ width: 390, height: 900 }, { roles: ['CEO'], sparksFail: true }); await f.idle();
+    await f.$('.cc-tabs [data-tab=reports]').click(); await f.idle();
+    assert.ok(await f.$('.cc-linkcard').count() >= 20); assert.match(await f.$('.cc-view').innerText(), /Report previews could not be loaded/); assert.ok(await f.noOverflow());
+    await shot(f.page, 'reports-fail-390'); await f.ctx.close(); ok('previews failing: links stay usable with a notice, no overflow at 390px');
   }
   await browser.close(); console.log('\nCEO Command Centre: ' + passed + ' browser checks passed · screenshots in ' + SHOTS);
 })().catch(e => { console.error(e); process.exit(1); });
