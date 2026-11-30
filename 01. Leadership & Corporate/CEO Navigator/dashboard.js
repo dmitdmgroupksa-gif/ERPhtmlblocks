@@ -56,17 +56,43 @@
   const mark = s => { const q = S.q.trim(); if (!q) return esc(s); const i = s.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? esc(s) : esc(s.slice(0, i)) + '<mark>' + esc(s.slice(i, i + q.length)) + '</mark>' + esc(s.slice(i + q.length)); };
   const match = n => !S.q.trim() || n.toLowerCase().includes(S.q.trim().toLowerCase());
   function item(n) { const f = S.fav.includes(n); return '<li class="nv-item"><a href="' + esc(href(n)) + '" data-go="' + esc(n) + '">' + mark(n) + '</a><button type="button" class="nv-fav" data-fav="' + esc(n) + '" aria-pressed="' + f + '" aria-label="' + esc((f ? 'Remove ' : 'Add ') + n + (f ? ' from' : ' to') + ' favourites') + '">' + (f ? '★' : '☆') + '</button></li>'; }
+  /* Group companies: one share-of-group bar (where this year's sales come from), a ledger of companies with sales, and
+     the companies without ERP sales this year folded into one line of links. Brand colours only identify a company. */
+  const fig = v => (v == null || isNaN(v) ? '—' : sar(v).replace('SAR ', ''));
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthYear = d => (d ? MON[+d.slice(5, 7) - 1] + ' ' + d.slice(0, 4) : '');
   function companies() {
     if (S.q.trim()) return '';
-    const byKey = {}; (S.cards || []).forEach(c => { byKey[c.key] = c; });
-    return '<h3 class="nv-h">Companies</h3><div class="nv-cos">' + COS.map(c => {
-      const d = byKey[c.key];
-      const k = d && d.state === 'complete' ? '<div class="nv-co-k"><div><span>Sales this year</span><strong>' + sar(d.sales_ytd) + '</strong></div><div><span>This month</span><strong>' + sar(d.sales_mtd) + '</strong></div>'
-        + '<div><span>Receivables</span><strong>' + sar(d.receivables) + '</strong></div><div><span>Overdue</span><strong' + (d.overdue ? ' style="color:var(--bad)"' : '') + '>' + sar(d.overdue) + '</strong></div></div>'
-        : S.cardsErr || (d && d.state !== 'complete') ? '<p class="muted">Figures unavailable' + (S.cardsErr ? ': ' + esc(S.cardsErr) : '') + '</p>' : '<div class="nv-co-sk" style="height:64px"></div>';
-      const foot = d && d.state === 'complete' ? '<div class="nv-co-f"><span>' + (d.employees ? Math.round(d.employees) + ' employees · ' : '') + 'last entry ' + esc(d.last_activity || '—') + '</span>' + (d.signals ? '<span class="nv-pill bad">' + Math.round(d.signals) + (Math.round(d.signals) === 1 ? ' signal' : ' signals') + '</span>' : '') + '</div>' : '';
-      return '<a class="nv-co" style="--c:' + c.color + '" href="/app/' + c.slug + '" data-go="Company ' + esc(c.short) + '"><div class="nv-co-h"><img src="/files/ceo-logo-' + c.key + '.png" alt=""><div><b>' + esc(c.short) + '</b><small>' + esc(c.name) + '</small></div></div>' + k + foot + '</a>';
-    }).join('') + '</div>';
+    const head = '<div class="nv-sec-h"><h3>Group companies</h3><span>Sales this year, SAR before VAT</span></div>';
+    if (S.cardsErr) return '<section class="nv-group">' + head + '<p class="nv-group-err">Company figures could not be loaded: ' + esc(S.cardsErr) + '. The company dashboards still open from the links below.</p>'
+      + '<div class="nv-quiet">' + COS.map(c => quietLink(c, null)).join('') + '</div></section>';
+    if (!S.cards) return '<section class="nv-group" aria-busy="true">' + head + '<div class="nv-share nv-sk"></div><div class="nv-sk" style="height:118px;margin-top:12px"></div></section>';
+    const byKey = {}; S.cards.forEach(c => { byKey[c.key] = c; });
+    const rows = COS.map(c => ({ c, d: byKey[c.key] || { state: 'unavailable' } }));
+    const active = rows.filter(r => r.d.state !== 'complete' || r.d.sales_ytd || r.d.receivables), quiet = rows.filter(r => !active.includes(r));
+    const ok = active.filter(r => r.d.state === 'complete'), tot = k => ok.reduce((a, r) => a + (+r.d[k] || 0), 0), group = tot('sales_ytd');
+    const pct = v => (group ? Math.round(1000 * v / group) / 10 : 0);
+    const share = '<div class="nv-share" role="img" aria-label="' + esc('Share of group sales this year: ' + ok.map(r => r.c.short + ' ' + pct(r.d.sales_ytd) + '%').join(', ')) + '">'
+      + ok.filter(r => r.d.sales_ytd > 0).map(r => '<i style="--c:' + r.c.color + ';flex-grow:' + Math.max(r.d.sales_ytd, group * 0.006) + '"></i>').join('') + '</div>'
+      + '<ul class="nv-share-key">' + ok.filter(r => r.d.sales_ytd > 0).map(r => '<li><i style="--c:' + r.c.color + '"></i>' + esc(r.c.short) + ' <b>' + pct(r.d.sales_ytd) + '%</b></li>').join('') + '</ul>';
+    const cols = '<div class="nv-row nv-row-h" aria-hidden="true"><span>Company</span><span>Sales this year</span><span>This month</span><span>Receivables</span><span>Overdue</span><span></span></div>';
+    const row = r => {
+      const c = r.c, d = r.d, sig = Math.round(d.signals || 0), od = d.receivables ? Math.round(100 * d.overdue / d.receivables) : 0;
+      const who = '<span class="nv-who"><img src="/files/ceo-logo-' + c.key + '.png" alt=""><span><b>' + esc(c.short) + '</b><small>' + esc(c.name) + (d.employees ? ', ' + Math.round(d.employees) + ' employees' : '') + '</small></span></span>';
+      if (d.state !== 'complete') return '<a class="nv-row" href="/app/' + c.slug + '" data-go="Company ' + esc(c.short) + '">' + who + '<span class="nv-row-na">Figures unavailable for this company</span><span class="nv-go" aria-hidden="true">›</span></a>';
+      return '<a class="nv-row" href="/app/' + c.slug + '" data-go="Company ' + esc(c.short) + '" aria-label="' + esc(c.name + ': sales this year SAR ' + fig(d.sales_ytd) + ', receivables SAR ' + fig(d.receivables) + ', ' + od + '% overdue' + (sig ? ', ' + sig + ' open signals' : '')) + '">' + who
+        + '<span class="nv-num nv-big" data-l="Sales this year">' + fig(d.sales_ytd) + '</span><span class="nv-num" data-l="This month">' + fig(d.sales_mtd) + '</span><span class="nv-num" data-l="Receivables">' + fig(d.receivables) + '</span>'
+        + '<span class="nv-od" data-l="Overdue">' + (d.receivables ? '<span class="nv-meter' + (od >= 50 ? ' bad' : '') + '"><i style="width:' + Math.min(100, od) + '%"></i></span><b class="' + (od >= 50 ? 'bad' : '') + '">' + od + '%</b>' : '<span class="muted">—</span>') + '</span>'
+        + '<span class="nv-end">' + (sig ? '<span class="nv-pill bad">' + sig + (sig === 1 ? ' signal' : ' signals') + '</span>' : '') + '<span class="nv-go" aria-hidden="true">›</span></span></a>';
+    };
+    const total = ok.length > 1 ? '<div class="nv-row nv-row-t"><span>Group total</span><span class="nv-num nv-big" data-l="Sales this year">' + fig(group) + '</span><span class="nv-num" data-l="This month">' + fig(tot('sales_mtd')) + '</span><span class="nv-num" data-l="Receivables">' + fig(tot('receivables')) + '</span>'
+      + '<span class="nv-od" data-l="Overdue">' + (tot('receivables') ? '<b>' + Math.round(100 * tot('overdue') / tot('receivables')) + '%</b>' : '') + '</span><span></span></div>' : '';
+    return '<section class="nv-group">' + head + share + '<div class="nv-ledger">' + cols + active.map(row).join('') + total + '</div>'
+      + (quiet.length ? '<div class="nv-quiet"><span class="nv-quiet-l">No sales in the ERP this year</span>' + quiet.map(r => quietLink(r.c, r.d)).join('') + '</div>' : '') + '</section>';
+  }
+  function quietLink(c, d) {
+    const note = c.key === 'dmcc' ? 'Runs on its own system' : d && d.last_activity ? 'Last entry ' + monthYear(d.last_activity) : 'Open dashboard';
+    return '<a class="nv-qco" href="/app/' + c.slug + '" data-go="Company ' + esc(c.short) + '"><img src="/files/ceo-logo-' + c.key + '.png" alt=""><span><b>' + esc(c.short) + '</b><small>' + esc(note) + '</small></span></a>';
   }
   function render() {
     if (disposed) return;

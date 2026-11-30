@@ -37,9 +37,16 @@ const SIG = { signals: [{ department: 'finance', status: 'Open' }, { department:
   }
   const shot = (p, n) => p.screenshot({ path: path.join(SHOTS, n + '.png'), fullPage: true });
   const a = await open({ width: 1440, height: 1000 });
-  assert.equal(await a.$('.nv-co').count(), 5); let tx = await a.$('.nv-cos').innerText();
-  assert.match(tx, /DMG[\s\S]*SAR 75M[\s\S]*SAR 6.3M[\s\S]*SAR 8.9M[\s\S]*129 employees[\s\S]*23 signals/); assert.match(tx, /Qimmah[\s\S]*Figures unavailable/);
-  assert.deepEqual(await a.$('.nv-co').evaluateAll(x => x.map(e => e.getAttribute('href'))), ['/app/company-dmg', '/app/company-aldam-alafdal', '/app/company-asas-al-daam', '/app/company-dmcc', '/app/company-qimmah']); ok('5 company cards with figures, each opening its Company 360 workspace');
+  let tx = await a.$('.nv-group').innerText();
+  assert.match(tx, /Group companies[\s\S]*DMG\s*98.2%[\s\S]*AlDam AlAfdal\s*1.8%/); ok('share of group sales: DMG 98.2%, AlDam AlAfdal 1.8%');
+  assert.deepEqual(await a.$('a.nv-row b').allInnerTexts().then(x => x.filter(t => !/%$/.test(t))), ['DMG', 'AlDam AlAfdal', 'Qimmah']);
+  const dmg = await a.$('a.nv-row').first().innerText(); assert.match(dmg, /75M[\s\S]*6.3M[\s\S]*8.9M[\s\S]*74%[\s\S]*23 signals/); assert.match(dmg, /129 employees/);
+  assert.match(await a.$('a.nv-row').nth(2).innerText(), /Figures unavailable/); assert.match(await a.$('.nv-row-t').innerText(), /Group total[\s\S]*76.4M[\s\S]*6.8M[\s\S]*9.68M/);
+  ok('ledger: companies with sales (DMG first), overdue as % of receivables, failed company flagged, group total');
+  assert.match(await a.$('.nv-quiet').innerText(), /No sales in the ERP this year[\s\S]*Asas Al Daam[\s\S]*Last entry Dec 2025[\s\S]*DMCC[\s\S]*Runs on its own system/);
+  const hrefs = await a.$('a.nv-row, a.nv-qco').evaluateAll(x => x.map(e => e.getAttribute('href')).sort());
+  assert.deepEqual(hrefs, ['/app/company-aldam-alafdal', '/app/company-asas-al-daam', '/app/company-dmcc', '/app/company-dmg', '/app/company-qimmah']); ok('quiet companies folded into one line; all five open their Company 360 workspace');
+  assert.equal(await a.page.evaluate(() => [...root_element.querySelectorAll('.nv-h, .nv-sec-h h3')].some(e => getComputedStyle(e).textTransform === 'uppercase')), false); ok('section headings in sentence case');
   assert.deepEqual(await a.$('.nv-dept > header').allInnerTexts().then(x => x.map(s => s.split('\n')[0]).filter(Boolean)), ['Leadership & Corporate', 'Sales & CRM', 'Finance & Credit Control', 'Operations & Logistics']);
   tx = await a.$('.nv-depts').last().innerText(); assert.doesNotMatch(await a.$('#ceo-navigator').innerText(), /BACKUP|Hidden One|Company DMG\n/); ok('departments in CEO order; backups, hidden and company workspaces left out');
   assert.match(await a.$('.nv-dept').filter({ hasText: 'Finance & Credit Control' }).innerText(), /2 signals/); assert.match(await a.$('.nv-dept').filter({ hasText: 'Operations' }).innerText(), /1 signal\n/); assert.doesNotMatch(await a.$('.nv-dept').filter({ hasText: 'Sales & CRM' }).innerText(), /signals/); ok('open signal badges per department (dismissed ignored)');
@@ -49,7 +56,7 @@ const SIG = { signals: [{ department: 'finance', status: 'Open' }, { department:
   await a.$('[data-q]').fill('lead'); await a.page.waitForTimeout(100); assert.equal(await a.$('.nv-co').count(), 0); assert.deepEqual(await a.$('.nv-item a').allInnerTexts(), ['Lead Management']); assert.ok(await a.$('mark').count());
   assert.equal(await a.page.evaluate(() => root_element.activeElement && root_element.activeElement.matches('[data-q]')), true); ok('search filters dashboards, highlights the match and keeps focus');
   await a.$('[data-q]').fill(''); assert.ok(await a.noOverflow()); await shot(a.page, 'navigator-1440'); assert.deepEqual(a.errors, []); await a.ctx.close();
-  for (const dark of [false, true]) { const m = await open({ width: 390, height: 844 }, { dark, cardsFail: dark }); assert.ok(await m.noOverflow()); if (dark) assert.match(await m.$('.nv-cos').innerText(), /Figures unavailable: Not permitted/); await shot(m.page, 'navigator-390' + (dark ? '-dark' : '')); assert.deepEqual(m.errors, []); await m.ctx.close(); }
+  for (const dark of [false, true]) { const m = await open({ width: 390, height: 844 }, { dark, cardsFail: dark }); assert.ok(await m.noOverflow()); if (dark) assert.match(await m.$('.nv-group').innerText(), /could not be loaded: Not permitted/); await shot(m.page, 'navigator-390' + (dark ? '-dark' : '')); assert.deepEqual(m.errors, []); await m.ctx.close(); }
   ok('390px light and dark, no overflow; refused figures leave the navigation usable');
   await browser.close(); console.log('\nCEO Navigator: ' + passed + ' checks passed · screenshots in ' + SHOTS);
 })().catch(e => { console.error(e); process.exit(1); });
