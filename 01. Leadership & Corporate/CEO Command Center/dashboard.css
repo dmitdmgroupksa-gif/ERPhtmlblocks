@@ -562,3 +562,24 @@
 .cc .cc-spark-sk { display: block; height: 58px; margin-top: 6px; border-radius: var(--r-sm); background: var(--paper-2); }
 .cc .cc-linkcard:hover, .cc .cc-linkcard:focus-visible { border-color: var(--royal); background: var(--royal-soft); color: var(--royal-ink); text-decoration: none; }
 @container cc (max-width: 520px) { .cc .cc-ins-bar .cc-att-b { display: none; } .cc .cc-ins-2 { grid-template-columns: 1fr; } }
+
+/* Deep dive (v1 views) */
+.cc .cc-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; }
+.cc .cc-grid2 > .cc-panel { margin: 0; min-width: 0; }
+.cc .cc-an-chips { margin: 4px 0 8px; flex-wrap: wrap; }
+.cc .cc-an-trend .cc-spark-g { height: 110px; }
+.cc .cc-an-axis { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--ink-3); margin-top: 4px; }
+.cc .cc-an-bars { display: grid; gap: 2px; }
+.cc .cc-an-r { display: grid; grid-template-columns: minmax(0, 14em) minmax(40px, 1fr) auto auto; align-items: center; gap: 10px; padding: 6px 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: inherit; text-align: start; width: 100%; min-width: 0; }
+.cc .cc-an-r > b { font-weight: 600; white-space: nowrap; }
+.cc .cc-an-r > small { min-width: 3.5em; text-align: end; }
+.cc .cc-an-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc .cc-an-drill { cursor: pointer; }
+.cc .cc-an-drill:hover, .cc .cc-an-drill:focus-visible { background: var(--royal-soft); }
+.cc .cc-att-b i.bad { background: var(--red); }
+.cc .cc-an-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 8px; font-size: 12.5px; }
+.cc .cc-an-crumbs button { border: 0; background: none; color: var(--royal-ink); padding: 2px 4px; border-radius: 4px; font: inherit; cursor: pointer; }
+.cc .cc-an-crumbs button[aria-current="true"] { color: var(--ink); font-weight: 600; cursor: default; }
+.cc .cc-an-crumbs span { color: var(--ink-3); }
+@media (max-width: 640px) { .cc .cc-an-r { grid-template-columns: minmax(0, 1fr) auto; } .cc .cc-an-r > .cc-att-b, .cc .cc-an-r > small { display: none; } }
+.cc .cc-an-r > .cc-att-b { width: 100%; }

@@ -12,6 +12,19 @@ const SHOTS = process.env.CEO_SHOTS || path.resolve(__dirname, '../../../.local/
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const SRC = { html: fs.readFileSync(base + 'dashboard.html', 'utf8'), css: fs.readFileSync(base + 'dashboard.css', 'utf8'), js: fs.readFileSync(base + 'dashboard.js', 'utf8') };
 
+/* synthetic v1 payloads (shapes of the live ceo_command_center_* scripts) for the Deep dive sub-tab */
+function V1(m, q) {
+  const lvl = q.get('level'), tr = [{ date: '2026-11-01', amount: 100, count: 1 }, { date: '2026-11-02', amount: 300, count: 2 }];
+  if (m === 'ceo_command_center_collections') {
+    if (lvl === 'records') return { currency: 'SAR', summary: { receipts_amount: 500, receipts_count: 3 }, groups: [], trend: tr, records: [{ name: 'PE-0001', date: '2026-11-02', customer: 'Gulf Steel', amount: 300 }] };
+    const groups = lvl === 'company' ? [{ key: 'DMG', label: 'DMG', count: 3, amount: 500 }, { key: 'BSS', label: 'BSS', count: 1, amount: 50 }] : [{ key: 'EP', label: 'EP', count: 2, amount: 400 }, { key: '~unassigned~', label: 'Unassigned', count: 1, amount: 100 }];
+    return { currency: 'SAR', summary: { receipts_amount: 550, receipts_count: 4, unallocated_amount: 20, refunds_amount: 0, refunds_count: 0 }, groups, trend: tr, records: [] };
+  }
+  if (m === 'ceo_command_center_finance_details' && q.get('mode') === 'cash') return { currency: 'SAR', summary: { balance: 1000, net: 10, debit: 20, credit: 10, account_count: 2 }, accounts: [{ name: 'Bank A', amount: 900 }, { name: 'Cash B', amount: -5 }],
+    weeks: [{ week: 1, from: '2026-11-30', to: '2026-12-06', receipts: 10, payments: 2000, overdue_payments: 1500, closing: -990 }, { week: 2, from: '2026-12-07', to: '2026-12-13', receipts: 50, payments: 0, overdue_payments: 0, closing: -940 }], scenario_available: true, scenario_basis: 'Invoice due-date scenario only.' };
+  if (m === 'ceo_command_center_finance_details') return null;   // payables / plans: access denied in this fixture
+  return { currency: 'SAR' };
+}
 /* synthetic Reports tab previews (shape of ceo_report_sparks): 12 months, the last one still running */
 const SPK_M = ['2025-12', '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'];
 const SPARKS = { asof: '2026-11-30', errors: {}, series: {
@@ -54,6 +67,8 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       if (page.ctl.fail && page.ctl.fail(a)) return r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: 'Server busy' })]) }) });
       r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: fx.respond(a, q) }) });
     });
+    await page.route('**/api/method/ceo_command_center_*', r => { const m = r.request().url().split('/').pop().split('?')[0], q = new URLSearchParams(r.request().postData()); if (m === 'ceo_command_center_api') return r.fallback();
+      log.push(['v1', m, q.get('level'), q.get('mode'), q.get('company'), q.get('location'), q.get('record_page')]); const msg = V1(m, q); r.fulfill({ status: msg ? 200 : 417, contentType: 'application/json', body: JSON.stringify(msg ? { message: msg } : { exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: 'CEO dashboard access required.' })]) }) }); });
     await page.route('**/api/method/ceo_report_sparks', r => { log.push(['sparks']); if (opts.sparksFail) return r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: SPARKS }) }); });
     await page.route('**/api/method/ceo_management_insights', r => { log.push(['insights']); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: INSIGHTS }) }); });
     await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
@@ -121,7 +136,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
   await $('.cc-tabs [data-tab=finance]').click(); await $('.cc-dept-head').waitFor(); await idle();
   assert.equal(await $('.cc-rows .cc-row').count(), Math.min(25, rows.filter(a => a.dept === 'finance' && a.group !== 'verification').length)); ok('finance actions page = fixture rows');
   await $('.cc-seg [data-sub=performance]').click(); assert((await $('.cc-view').innerText()).includes('Overdue share'));
-  assert.deepEqual(await $('.cc-seg [data-sub]').evaluateAll(b => b.map(x => x.dataset.sub)), ['actions', 'performance']); await $('.cc-seg [data-sub=actions]').click(); ok('department sections render (actions, performance)');
+  assert.deepEqual(await $('.cc-seg [data-sub]').evaluateAll(b => b.map(x => x.dataset.sub)), ['actions', 'performance', 'analysis']); await $('.cc-seg [data-sub=actions]').click(); ok('department sections render (actions, performance, deep dive)');
   await shot(page, 'finance-en-1440');
   await $('.cc-tabs [data-tab=it]').click(); await idle(); assert((await $('.cc-view').innerText()).includes('Permission restricted')); ok('restricted source shown, not zero');
   await $('.cc-tabs [data-tab=dmcc]').click(); await idle(); assert((await $('.cc-view').innerText()).includes('Not configured')); ok('DMCC not configured state');
@@ -236,6 +251,23 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     assert.equal(await $('.cc-executive-source').count(), 2);
     assert.deepEqual(errors, []); await ctx.close();
     ok('layout ' + tag + ': no overflow' + (w <= 768 ? ', touch targets, drawer and calendar in view' : ''));
+  }
+  /* Deep dive: v1 views inside the department tab */
+  {
+    const v = await open({ width: 1440, height: 1000 }); await v.idle();
+    await v.$('.cc-tabs [data-tab=finance]').click(); await v.idle(); await v.$('.cc-seg [data-sub=analysis]').click(); await v.idle();
+    assert.deepEqual(await v.$('.cc-an-chips button').evaluateAll(b => b.map(x => x.dataset.anSec)), ['coll', 'recv', 'pay', 'cash', 'plans']);
+    let tx = await v.$('.cc-view').innerText(); assert.match(tx, /Customer receipts[\s\S]*SAR 550/); assert.match(tx, /Collections · by Company/); ok('deep dive opens on Collections with v1 figures, grouped by company');
+    await v.$('.cc-an-drill').first().click(); await v.idle(); let last = v.log.filter(x => x[0] === 'v1').pop(); assert.equal(last[2], 'location'); assert.equal(v.log.filter(x => x[0] === 'v1').length, 2);
+    await v.$('.cc-an-drill').filter({ hasText: 'Unassigned' }).first().click(); await v.idle(); await v.$('.cc-an-drill').first().click().catch(() => {}); await v.idle();
+    tx = await v.$('.cc-view').innerText(); assert.match(tx, /All › DMG › Unassigned|All\s*›\s*DMG\s*›\s*Unassigned/);
+    const nCalls = v.log.filter(x => x[0] === 'v1').length; await v.$('.cc-an-crumbs button[data-an-crumb="1"]').click(); await v.idle(); assert.match(await v.$('.cc-view').innerText(), /Collections · by Location/); assert.equal(v.log.filter(x => x[0] === 'v1').length, nCalls); ok('drill: company → location → salesperson; breadcrumb returns a level up');
+    await v.$('.cc-an-chips [data-an-sec=cash]').click(); await v.idle(); tx = await v.$('.cc-view').innerText(); assert.match(tx, /13-week invoice due-date scenario/); assert.match(tx, /Lowest projected balance[\s\S]*-?SAR -990|SAR -990/);
+    assert.ok(await v.$('.cc-neg').filter({ hasText: 'SAR' }).count() >= 1); ok('cash: 13-week scenario with negative balances flagged');
+    await v.$('.cc-an-chips [data-an-sec=pay]').click(); await v.idle(); tx = await v.$('.cc-view').innerText(); assert.match(tx, /CEO dashboard access required/); assert.ok(await v.$('[data-an-retry]').count()); ok('a v1 script refusing access shows its own message and Retry');
+    assert.ok(await v.noOverflow()); await shot(v.page, 'deep-dive-1440'); assert.deepEqual(v.errors, []); await v.ctx.close();
+    const w = await open({ width: 390, height: 900 }); await w.idle(); await w.$('.cc-tabs [data-tab=finance]').click(); await w.idle(); await w.$('.cc-seg [data-sub=analysis]').click(); await w.idle();
+    assert.ok(await w.noOverflow()); await shot(w.page, 'deep-dive-390'); await w.ctx.close(); ok('deep dive: no overflow at 390px');
   }
   /* Management Insights + Reports: CEO role only */
   {

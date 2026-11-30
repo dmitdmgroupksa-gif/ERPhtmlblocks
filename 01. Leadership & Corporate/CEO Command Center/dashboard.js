@@ -116,6 +116,20 @@
     'Commercial registrations: expired, then expiring per month': 'السجلات التجارية: المنتهية ثم المنتهية شهريًا', 'Facility contracts and licences: expired, then expiring per month': 'عقود وتراخيص المرافق: المنتهية ثم المنتهية شهريًا',
     'Approval requests raised per week, last 12 weeks': 'طلبات الموافقة أسبوعيًا، آخر 12 أسبوعًا', 'Submittal requests raised per week, last 12 weeks': 'طلبات التقديم أسبوعيًا، آخر 12 أسبوعًا',
     'Daily visit tasks recorded per week, last 12 weeks': 'مهام الزيارات المسجلة أسبوعيًا، آخر 12 أسبوعًا', 'Employees who checked in per day, last 14 days': 'الموظفون الذين سجلوا الحضور يوميًا، آخر 14 يومًا' });
+  Object.assign(AR, { 'Deep dive': 'تحليل تفصيلي', 'Item departments': 'أقسام الأصناف', 'Quotations': 'عروض الأسعار', 'Sales orders': 'أوامر البيع', 'Order backlog': 'الطلبات المتأخرة', 'Quotation backlog': 'عروض الأسعار المعلقة',
+    'Collections': 'التحصيلات', 'Receivables': 'الذمم المدينة', 'Supplier payables': 'مستحقات الموردين', 'Cash & 13-week outlook': 'النقد وتوقع 13 أسبوعًا', 'Collection plans': 'خطط التحصيل', 'Purchasing': 'المشتريات',
+    'Taradhi cases': 'قضايا التراضي', 'Legal cases': 'القضايا القانونية', 'Net invoiced sales': 'صافي المبيعات المفوترة', 'Previous period': 'الفترة السابقة', 'Same dates last year': 'نفس التواريخ من العام الماضي',
+    'Sales trend': 'اتجاه المبيعات', 'Select a row to drill down': 'اختر صفًا للتفصيل', 'All': 'الكل', 'Records': 'السجلات', 'by': 'حسب', 'Company': 'الشركة', 'Division': 'القسم', 'Location': 'الموقع', 'Salesperson': 'المندوب', 'Customer': 'العميل',
+    'Customer receipts': 'تحصيلات العملاء', 'Unallocated': 'غير مخصص', 'Customer refunds': 'مبالغ مستردة للعملاء', 'Receivables outstanding': 'الذمم المستحقة', 'Overdue': 'متأخر', 'Credits': 'أرصدة دائنة',
+    'Invoice balances by ageing': 'أرصدة الفواتير حسب العمر', 'Due-date ageing': 'الأعمار حسب تاريخ الاستحقاق', 'Largest supplier balances': 'أكبر أرصدة الموردين', 'Most overdue supplier invoices': 'أكثر فواتير الموردين تأخرًا',
+    'Cash & bank balance': 'رصيد النقد والبنوك', 'Lowest projected balance (13 weeks)': 'أدنى رصيد متوقع (13 أسبوعًا)', '13-week invoice due-date scenario': 'سيناريو 13 أسبوعًا حسب استحقاق الفواتير',
+    'Expected receipts': 'التحصيلات المتوقعة', 'Payments due': 'المدفوعات المستحقة', 'Projected balance': 'الرصيد المتوقع', 'Purchase orders placed': 'أوامر الشراء الصادرة', 'Waiting to be received': 'بانتظار الاستلام',
+    'Overdue receipts': 'استلامات متأخرة', 'Waiting to be billed': 'بانتظار الفوترة', 'Purchasing trend': 'اتجاه المشتريات', 'Order value by supplier': 'قيمة الطلبات حسب المورد', 'Orders by purchaser': 'الطلبات حسب المشتري',
+    'Overdue receipt follow-up': 'متابعة الاستلامات المتأخرة', 'Data quality': 'جودة البيانات', 'Sales orders booked': 'أوامر البيع المسجلة', 'Salesperson-wise order performance': 'أداء الطلبات حسب المندوب', 'Brand-wise order performance': 'أداء الطلبات حسب العلامة',
+    'Sales order trend': 'اتجاه أوامر البيع', 'Quotation activity': 'نشاط عروض الأسعار', 'By workflow status': 'حسب حالة سير العمل', 'Order conversion of submitted quotations': 'تحويل عروض الأسعار المعتمدة إلى طلبات',
+    'Sales by item department': 'المبيعات حسب قسم الصنف', 'Open order backlog': 'الطلبات المفتوحة', 'Open quotation backlog': 'عروض الأسعار المفتوحة', 'Latest plan per salesperson': 'أحدث خطة لكل مندوب',
+    'Views from CEO Command Center v1, read from the same server scripts. Follows the period and company filters': 'عروض من مركز القيادة الإصدار الأول، من نفس سكربتات الخادم. تتبع فلاتر الفترة والشركة',
+    'this view shows current balances as of today': 'يعرض هذا العرض الأرصدة الحالية حتى اليوم', 'No records in this scope.': 'لا توجد سجلات في هذا النطاق.', 'Next': 'التالي', 'Page': 'صفحة' });
   const t = s => (S.lang === 'ar' && AR[s]) || s;
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const today = () => frappe.datetime.get_today();
@@ -651,16 +665,211 @@
   }
 
   /* ───────── Department tab ───────── */
+  /* ───────── Deep dive: the views of CEO Command Center v1, read from v1's own server scripts (same figures) ─────────
+     One section at a time; follows the period and company filters; drill-downs pass each level's key as the
+     parameter of the same name (company, division, location, salesperson, customer), as v1 did. */
+  const AN_SECTIONS = {
+    sales: [['sales', 'Sales'], ['depts', 'Item departments'], ['quotes', 'Quotations'], ['orders', 'Sales orders'], ['backlog', 'Order backlog'], ['qbacklog', 'Quotation backlog']],
+    finance: [['coll', 'Collections'], ['recv', 'Receivables'], ['pay', 'Supplier payables'], ['cash', 'Cash & 13-week outlook'], ['plans', 'Collection plans']],
+    procurement: [['proc', 'Purchasing']],
+    legal: [['taradhi', 'Taradhi cases'], ['legalcases', 'Legal cases']]
+  };
+  const AN_CHAIN5 = ['company', 'division', 'location', 'salesperson', 'records'];
+  const AN_SPEC = {
+    sales: { m: 'ceo_command_center_sales', args: {}, chain: AN_CHAIN5, start: 'division' },
+    depts: { m: 'ceo_command_center_sales', args: { view: 'department' } },
+    quotes: { m: 'ceo_command_center_sales_support', args: {} },
+    orders: { m: 'ceo_command_center_sales_orders', args: {} },
+    backlog: { m: 'ceo_command_center_sales_backlog', args: { kind: 'orders' }, chain: AN_CHAIN5, start: 'division' },
+    qbacklog: { m: 'ceo_command_center_sales_backlog', args: { kind: 'quotations' }, chain: AN_CHAIN5, start: 'division' },
+    coll: { m: 'ceo_command_center_collections', args: {}, chain: ['company', 'location', 'salesperson', 'customer', 'records'], start: 'company', dt: 'Payment Entry' },
+    recv: { m: 'ceo_command_center_receivables', args: {}, chain: ['company', 'division', 'location', 'salesperson', 'customer', 'records'], start: 'company', dt: 'Sales Invoice', asOf: 1 },
+    pay: { m: 'ceo_command_center_finance_details', args: { mode: 'payables' }, asOf: 1 },
+    cash: { m: 'ceo_command_center_finance_details', args: { mode: 'cash' } },
+    plans: { m: 'ceo_command_center_finance_details', args: { mode: 'plans' }, asOf: 1 },
+    proc: { m: 'ceo_command_center_procurement', args: {} },
+    taradhi: { m: 'ceo_command_center_legal_taradhi', args: { category: 'taradhi' }, asOf: 1 },
+    legalcases: { m: 'ceo_command_center_legal_taradhi', args: { category: 'legal' }, asOf: 1 }
+  };
+  const AN_LEVEL = { company: 'Company', division: 'Division', location: 'Location', salesperson: 'Salesperson', customer: 'Customer', records: 'Records' };
+  const AN = { sel: {}, st: {}, data: new Map() };
+  const anSec = () => { const l = AN_SECTIONS[S.tab] || []; const s = AN.sel[S.tab]; return l.some(x => x[0] === s) ? s : (l[0] || [])[0]; };
+  const anSt = sec => AN.st[sec] || (AN.st[sec] = { path: [], page: 0 });
+  function anLevel(sec) {
+    const sp = AN_SPEC[sec], st = anSt(sec); if (!sp.chain) return '';
+    if (st.path.length) return sp.chain[sp.chain.indexOf(st.path[st.path.length - 1].level) + 1] || 'records';
+    return S.company && sp.start === 'company' ? sp.chain[1] : sp.start;
+  }
+  function anParams(sec) {
+    const sp = AN_SPEC[sec], st = anSt(sec), p = Object.assign({ from_date: S.from, to_date: S.to, company: S.company || '' }, sp.args);
+    if (sp.chain) { p.level = anLevel(sec); st.path.forEach(x => { p[x.level] = x.key; }); p.record_page = String(st.page || 0); }
+    return p;
+  }
+  const anKey = sec => sec + '|' + JSON.stringify(anParams(sec));
+  async function anLoad(sec, force) {
+    const k = anKey(sec), cur = AN.data.get(k);
+    if (cur && (cur.busy || (cur.d && !force))) return;
+    AN.data.set(k, { busy: true, d: cur && cur.d }); render();
+    try { const d = await post(AN_SPEC[sec].m, anParams(sec)); AN.data.set(k, { d }); }
+    catch (e) { if (disposed || (e && e.name === 'AbortError')) return; AN.data.set(k, { err: String(e && e.message || e) }); }
+    if (!disposed) render();
+  }
+  const anMoney = (v, cur) => money(v, cur || 'SAR', 1);
+  const anKpis = list => '<div class="cc-kpis cc-kpis-d">' + list.filter(Boolean).map(o => kpi(o)).join('') + '</div>';
+  function anTrend(trend, title, cur) {
+    if (!trend || !trend.length) return '';
+    const v = trend.map(x => Number(x.amount) || 0), L = trend.map(x => x.date);
+    return panel(t(title), '<div class="cc-an-trend">' + sparkBars(v, L, null, -1, { unit: 'SAR', caption: t(title) }) + '</div><div class="cc-an-axis"><span>' + fmtDate(L[0]) + '</span><span>' + fmtDate(L[L.length - 1]) + '</span></div>', anMoney(v.reduce((a, b) => a + b, 0), cur));
+  }
+  function anBars(rows, label, val, fmt, opts) {
+    opts = opts || {};
+    if (!rows || !rows.length) return '<p class="muted">' + t('No records in this scope.') + '</p>';
+    const mx = Math.max(1, ...rows.map(r => Math.abs(val(r)) || 0)), tot = rows.reduce((a, r) => a + (Number(val(r)) || 0), 0);
+    return '<div class="cc-an-bars">' + rows.map((r, i) => {
+      const inner = '<span class="cc-an-l" title="' + esc(label(r)) + '">' + esc(label(r) || t('Not set')) + '</span><span class="cc-att-b"><i class="' + (opts.bad && opts.bad(r, i) ? 'bad' : '') + '" style="width:' + (100 * Math.abs(val(r) || 0) / mx).toFixed(1) + '%"></i></span><b class="num">' + fmt(val(r), r) + '</b>' + (opts.share ? '<small class="num muted">' + pct(tot ? 100 * val(r) / tot : 0) + '</small>' : '');
+      return opts.drill ? '<button type="button" class="cc-an-r cc-an-drill" data-an-drill="' + i + '">' + inner + '</button>' : '<div class="cc-an-r">' + inner + '</div>';
+    }).join('') + '</div>';
+  }
+  const anSlug = dt => '/app/' + String(dt).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  function anRecords(rows, dt, cols, cur) {
+    if (!rows || !rows.length) return '<p class="muted">' + t('No records in this scope.') + '</p>';
+    cols = cols || Object.keys(rows[0]).filter(k => rows[0][k] == null || typeof rows[0][k] !== 'object').slice(0, 7);
+    const head = k => t(k.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()));
+    const cell = (r, k) => { const v = r[k]; if (k === 'name' && dt) return '<a href="' + esc(anSlug(r.doctype || dt) + '/' + encodeURIComponent(v)) + '">' + esc(v) + '</a>';
+      if (typeof v === 'number' && /amount|outstanding|value|balance|received|estimate/i.test(k)) return anMoney(v, cur); if (typeof v === 'number') return n0(v); return esc(v == null ? '' : v); };
+    return '<div class="cc-table-wrap"><table><thead><tr>' + cols.map(k => '<th' + (typeof rows[0][k] === 'number' ? ' class="num"' : '') + '>' + esc(head(k)) + '</th>').join('') + '</tr></thead><tbody>'
+      + rows.map(r => '<tr>' + cols.map(k => '<td' + (typeof r[k] === 'number' ? ' class="num"' : '') + '>' + cell(r, k) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+  }
+  function anDrillPanel(sec, d, groups, valF, title, dt, cur) {
+    const st = anSt(sec), lvl = anLevel(sec);
+    const crumbs = '<nav class="cc-an-crumbs" aria-label="' + esc(t('Drill-down')) + '"><button type="button" data-an-crumb="0"' + (st.path.length ? '' : ' aria-current="true"') + '>' + t('All') + '</button>'
+      + st.path.map((x, i) => '<span aria-hidden="true">›</span><button type="button" data-an-crumb="' + (i + 1) + '"' + (i === st.path.length - 1 ? ' aria-current="true"' : '') + '>' + esc(x.label || t('Not set')) + '</button>').join('') + '</nav>';
+    if (lvl === 'records') {
+      const recs = d.records || (d.current && d.current.records) || [];
+      const pager = '<div class="cc-pager"><span>' + t('Page') + ' ' + (st.page + 1) + '</span><span class="cc-pager-b"><button class="cc-btn sm" data-an-page="-1"' + (st.page ? '' : ' disabled') + '>' + t('Previous') + '</button><button class="cc-btn sm" data-an-page="1"' + (recs.length >= 50 ? '' : ' disabled') + '>' + t('Next') + '</button></span></div>';
+      return panel(t(title) + ' · ' + t('Records'), crumbs + anRecords(recs, d.doctype || dt, null, cur) + pager);
+    }
+    const rows = (groups || []).slice().sort((a, b) => (valF(b) || 0) - (valF(a) || 0));
+    AN.groups = rows;
+    return panel(t(title) + ' · ' + t('by') + ' ' + t(AN_LEVEL[lvl] || lvl), crumbs + anBars(rows, r => r.label, valF, v => anMoney(v, cur), { drill: 1, share: 1 }), esc(t('Select a row to drill down')));
+  }
+  function anSection(sec, d) {
+    const cur = d.currency || 'SAR';
+    if (sec === 'sales') {
+      const c = d.current || {}, p = d.previous || {}, y = d.last_year || {};
+      return anKpis([{ label: t('Net invoiced sales'), value: anMoney(c.amount, cur), sub: n0(c.count) + ' ' + t('invoices') + ' · ' + t('returns') + ' ' + anMoney(c.returns_amount, cur) },
+        { label: t('Previous period'), value: anMoney(p.amount, cur), sub: chg(c.amount, p.amount) + ' · ' + esc(rangeLabel(p.from_date, p.to_date)) },
+        { label: t('Same dates last year'), value: anMoney(y.amount, cur), sub: chg(c.amount, y.amount) + ' · ' + esc(rangeLabel(y.from_date, y.to_date)) }])
+        + anTrend(c.trend, 'Sales trend', cur) + anDrillPanel(sec, d, c.groups, r => r.amount, 'Sales', d.doctype, cur);
+    }
+    if (sec === 'depts') return anKpis([{ label: t('Net invoiced sales'), value: anMoney(d.header_total, cur), sub: n0(d.header_docs) + ' ' + t('invoices') }])
+      + panel(t('Sales by item department'), anBars((d.departments || []).slice().sort((a, b) => b.amount - a.amount), r => r.label, r => r.amount, v => anMoney(v, cur), { share: 1 }));
+    if (sec === 'quotes') {
+      const s = d.summary || {};
+      return anKpis([{ label: t('Quotations'), value: n0(s.count), sub: anMoney(s.amount, cur) }].concat((d.cards || []).map(c => ({ label: t(c.label), value: n0(c.count), sub: anMoney(c.amount, cur) }))))
+        + anTrend(d.trend, 'Quotation activity', cur)
+        + '<div class="cc-grid2">' + panel(t('By workflow status'), anBars(d.status_groups, r => t(r.label), r => r.amount, (v, r) => n0(r.count) + ' · ' + anMoney(v, cur)))
+        + panel(t('Order conversion of submitted quotations'), anBars(d.order_conversion, r => t(r.status), r => r.amount, (v, r) => n0(r.count) + ' · ' + anMoney(v, cur), { share: 1 })) + '</div>';
+    }
+    if (sec === 'orders') {
+      const s = d.summary || {};
+      const tb = (rows, nameK) => coTable(rows.slice(0, 15), [[t(nameK === 'brand' ? 'Brand' : 'Salesperson'), r => esc(r[nameK])], [t('Orders'), r => n0(r.orders), 1], [t('Order value'), r => anMoney(r.achieved, cur), 1], [t('Target'), r => r.target == null ? '<span class="muted">' + t('Not set') + '</span>' : anMoney(r.target, cur), 1], [t('Achieved'), r => r.achievement == null ? '<span class="muted">—</span>' : pct(r.achievement), 1]]);
+      return anKpis([{ label: t('Sales orders booked'), value: anMoney(s.value, cur), sub: n0(s.count) + ' ' + t('orders') }, s.closed && { label: t('Closed'), value: anMoney(s.closed.value, cur), sub: n0(s.closed.count) + ' ' + t('orders') },
+        s.on_hold && { label: t('On hold'), value: anMoney(s.on_hold.value, cur), sub: n0(s.on_hold.count) + ' ' + t('orders'), tone: s.on_hold.count ? 'warn' : '' }])
+        + anTrend(d.trend, 'Sales order trend', cur)
+        + '<div class="cc-grid2">' + panel(t('Salesperson-wise order performance'), tb(d.sales_persons || [], 'sales_person'), n0((d.sales_persons || []).length)) + panel(t('Brand-wise order performance'), tb(d.brands || [], 'brand'), n0((d.brands || []).length)) + '</div>';
+    }
+    if (sec === 'backlog' || sec === 'qbacklog') {
+      const s = d.summary || {};
+      return anKpis([{ label: t(sec === 'backlog' ? 'Open order backlog' : 'Open quotation backlog'), value: anMoney(s.amount, cur), sub: n0(s.count) + ' ' + t('documents') + ' · ' + t('all dates') }].concat((d.categories || []).map(c => ({ label: t(c.label), value: anMoney(c.amount, cur), sub: n0(c.count) + ' ' + t('documents') }))))
+        + anDrillPanel(sec, d, d.groups, r => r.amount, sec === 'backlog' ? 'Order backlog' : 'Quotation backlog', d.doctype, cur);
+    }
+    if (sec === 'coll') {
+      const s = d.summary || {};
+      return anKpis([{ label: t('Customer receipts'), value: anMoney(s.receipts_amount, cur), sub: n0(s.receipts_count) + ' ' + t('payments') }, { label: t('Unallocated'), value: anMoney(s.unallocated_amount, cur), sub: t('not yet matched to invoices'), tone: s.unallocated_amount ? 'warn' : '' },
+        { label: t('Customer refunds'), value: anMoney(s.refunds_amount, cur), sub: n0(s.refunds_count) + ' ' + t('payments') }])
+        + anTrend(d.trend, 'Collections trend', cur) + anDrillPanel(sec, d, d.groups, r => r.amount, 'Collections', 'Payment Entry', cur);
+    }
+    if (sec === 'recv') {
+      const s = d.summary || {};
+      return anKpis([{ label: t('Receivables outstanding'), value: anMoney(s.outstanding_amount, cur), sub: n0(s.outstanding_count) + ' ' + t('invoices') }, { label: t('Overdue'), value: anMoney(s.overdue_amount, cur), sub: n0(s.overdue_count) + ' ' + t('invoices'), tone: s.overdue_amount ? 'bad' : '' },
+        { label: t('Credits'), value: anMoney(s.credits_amount, cur), sub: n0(s.credits_count) + ' ' + t('invoices') }])
+        + panel(t('Invoice balances by ageing'), anBars((d.ageing || []).filter(a => a.count), r => t(r.label), r => r.amount, (v, r) => n0(r.count) + ' · ' + anMoney(v, cur), { bad: (r, i) => /61|91|120/.test(r.key || '') }), esc(t('As of') + ' ' + d.as_of))
+        + anDrillPanel(sec, d, d.groups, r => r.amount, 'Receivables', 'Sales Invoice', cur);
+    }
+    if (sec === 'pay') {
+      const s = d.summary || {}, sup = (d.groups || []).slice().sort((a, b) => b.amount - a.amount).slice(0, 15), late = (d.records || []).slice().sort((a, b) => (b.days_overdue || 0) - (a.days_overdue || 0)).slice(0, 20);
+      return anKpis([{ label: t('Supplier payables'), value: anMoney(s.amount, cur), sub: n0(s.count) + ' ' + t('invoices') }, { label: t('Overdue'), value: anMoney(s.overdue, cur), sub: n0(s.overdue_count) + ' ' + t('invoices'), tone: s.overdue ? 'bad' : '' },
+        { label: t('Supplier credits'), value: anMoney(s.credits, cur), sub: n0(s.credit_count) + ' ' + t('invoices') }])
+        + '<div class="cc-grid2">' + panel(t('Due-date ageing'), anBars((d.ageing || []).filter(a => a.count), r => t(r.label), r => r.amount, (v, r) => n0(r.count) + ' · ' + anMoney(v, cur), { bad: r => /61|90/.test(r.label) }))
+        + panel(t('Largest supplier balances'), anBars(sup, r => r.label, r => r.amount, (v, r) => anMoney(v, cur) + (r.overdue ? ' · ' + t('overdue') + ' ' + anMoney(r.overdue, cur) : ''))) + '</div>'
+        + panel(t('Most overdue supplier invoices'), anRecords(late, 'Purchase Invoice', ['name', 'supplier_name', 'company', 'due_date', 'days_overdue', 'amount'], cur));
+    }
+    if (sec === 'cash') {
+      const s = d.summary || {}, wk = d.weeks || [], acc = (d.accounts || []).filter(a => a.amount).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)).slice(0, 12);
+      const low = wk.length ? Math.min(...wk.map(w => w.closing)) : null;
+      return anKpis([{ label: t('Cash & bank balance'), value: anMoney(s.balance, cur), sub: n0(s.account_count) + ' ' + t('accounts') }, { label: t('Net movement in period'), value: anMoney(s.net, cur), sub: t('In') + ' ' + anMoney(s.debit, cur) + ' · ' + t('Out') + ' ' + anMoney(s.credit, cur) },
+        low != null && { label: t('Lowest projected balance (13 weeks)'), value: anMoney(low, cur), tone: low < 0 ? 'bad' : '', sub: t('Invoice due-date scenario') }])
+        + panel(t('13-week invoice due-date scenario'), d.scenario_available ? coTable(wk, [[t('Week'), w => n0(w.week)], [t('Dates'), w => esc(rangeLabel(w.from, w.to))], [t('Expected receipts'), w => anMoney(w.receipts, cur), 1], [t('Payments due'), w => anMoney(w.payments, cur) + (w.overdue_payments ? '<small class="cc-neg"> · ' + t('incl. overdue') + ' ' + anMoney(w.overdue_payments, cur) + '</small>' : ''), 1], [t('Projected balance'), w => '<span class="' + (w.closing < 0 ? 'cc-neg' : '') + '">' + anMoney(w.closing, cur) + '</span>', 1]]) + '<p class="cc-basis">' + esc(d.scenario_basis || '') + '</p>' : stateBox('', 'Scenario unavailable', d.scenario_error || ''))
+        + panel(t('Largest bank and cash balances'), anBars(acc, r => r.name, r => r.amount, v => anMoney(v, cur), { bad: r => r.amount < 0 }));
+    }
+    if (sec === 'plans') {
+      const s = d.summary || {};
+      return anKpis([{ label: t('Collection plans'), value: n0(s.plan_count), sub: n0(s.salesperson_count) + ' ' + t('salespeople') }, { label: t('Customers planned'), value: n0(s.row_count) }, { label: t('Receipts matched to plans'), value: anMoney(d.matched_allocated_receipts, cur) }])
+        + panel(t('Latest plan per salesperson'), coTable(d.plans || [], [[t('Plan'), r => '<a href="' + esc(anSlug('Sales person weekly collection - Invoice wise') + '/' + encodeURIComponent(r.name)) + '">' + esc(r.name) + '</a>'], [t('Salesperson'), r => esc(r.salesperson)], [t('Date'), r => fmtDate(r.date)], [t('Customers'), r => n0(r.rows), 1]]))
+        + '<p class="cc-basis">' + esc(d.basis || '') + '</p>';
+    }
+    if (sec === 'proc') {
+      const c = d.cards || {}, q = d.quality || {};
+      const qn = [['placed_missing_location', 'orders without a delivery location'], ['backlog_returned_lines', 'lines with returned quantities'], ['zero_amount_lines', 'zero-value lines'], ['legacy_workflow_states', 'orders in an old workflow state']].filter(x => q[x[0]]);
+      return anKpis([c.placed && { label: t('Purchase orders placed'), value: anMoney(c.placed.amount, cur), sub: n0(c.placed.count) + ' ' + t('orders') }, c.receipt && { label: t('Waiting to be received'), value: anMoney(c.receipt.amount, cur), sub: n0(c.receipt.orders) + ' ' + t('orders') },
+        c.overdue && { label: t('Overdue receipts'), value: anMoney(c.overdue.amount, cur), sub: n0(c.overdue.orders) + ' ' + t('orders') + ' · ' + n0(c.overdue.lines) + ' ' + t('lines'), tone: c.overdue.amount ? 'bad' : '' },
+        c.billing && { label: t('Waiting to be billed'), value: anMoney(c.billing.amount, cur), sub: n0(c.billing.orders) + ' ' + t('orders') }])
+        + anTrend(d.trend, 'Purchasing trend', cur)
+        + '<div class="cc-grid2">' + panel(t('Order value by supplier'), anBars((d.suppliers || []).slice(0, 12), r => r.label, r => r.amount, (v, r) => n0(r.count) + ' · ' + anMoney(v, cur), { share: 1 })) + panel(t('Orders by purchaser'), anBars(d.purchasers || [], r => r.label, r => r.amount, (v, r) => n0(r.count) + ' · ' + anMoney(v, cur), { share: 1 })) + '</div>'
+        + panel(t('Overdue receipt follow-up'), anRecords((d.follow_up || []).slice(0, 25).map(r => ({ name: r.order, supplier: r.supplier, item_name: r.item_name, required: r.required, days_late: r.days, amount: r.amount })), 'Purchase Order', null, cur), n0(d.follow_up_total) + ' ' + t('lines'))
+        + (qn.length ? '<div class="cc-note warn"><b>' + t('Data quality') + ':</b> ' + qn.map(x => n0(q[x[0]]) + ' ' + t(x[1])).join(' · ') + '</div>' : '');
+    }
+    if (sec === 'taradhi' || sec === 'legalcases') {
+      const rows = d.rows || [], tot = rows.reduce((a, r) => a + (Number(r.recorded_amount) || 0), 0);
+      return anKpis([{ label: t(sec === 'taradhi' ? 'Taradhi cases' : 'Legal cases'), value: n0(d.count), sub: t('Recorded amount') + ' ' + anMoney(tot, 'SAR') }])
+        + panel(t(sec === 'taradhi' ? 'Taradhi cases' : 'Legal cases'), coTable(rows, [[t('Case'), r => '<a href="' + esc(anSlug(r.doctype) + '/' + encodeURIComponent(r.name)) + '">' + esc(r.name) + '</a>'], [t('Customer'), r => esc(r.label)], [t('Date'), r => fmtDate(r.date)], [t('Status'), r => esc(r.status || '—')], [t('Recorded amount'), r => anMoney(Number(r.recorded_amount) || 0, 'SAR'), 1]]))
+        + '<p class="cc-basis">' + esc(d.basis || '') + '</p>';
+    }
+    return '';
+  }
+  function analysis() {
+    const list = AN_SECTIONS[S.tab] || [], sec = anSec(); if (!sec) return '';
+    const k = anKey(sec), ent = AN.data.get(k);
+    if (!ent) setTimeout(() => { if (!disposed) anLoad(sec); }, 0);
+    const chips = '<div class="cc-chips cc-an-chips" role="group" aria-label="' + esc(t('Deep dive')) + '">' + list.map(([s, l]) => '<button type="button" data-an-sec="' + s + '" data-fk="an:' + s + '" aria-pressed="' + (s === sec) + '">' + t(l) + '</button>').join('') + '</div>';
+    const note = '<p class="cc-basis">' + esc(t('Views from CEO Command Center v1, read from the same server scripts. Follows the period and company filters') + (AN_SPEC[sec].asOf ? '; ' + t('this view shows current balances as of today') : '') + '.') + '</p>';
+    let body;
+    if (ent && ent.err) body = stateBox(/permission|restricted|access/i.test(ent.err) ? 'restricted' : 'error', /permission|restricted|access/i.test(ent.err) ? 'Permission restricted' : 'Source unavailable', ent.err) + '<p class="cc-center"><button class="cc-btn" data-an-retry="1">' + t('Retry') + '</button></p>';
+    else if (!ent || !ent.d) body = skelRows(6);
+    else body = '<div' + (ent.busy ? ' class="cc-dim" aria-busy="true"' : '') + '>' + anSection(sec, ent.d) + '</div>';
+    return chips + note + body;
+  }
+  function anClick(d) {
+    const sec = anSec(), st = sec && anSt(sec);
+    if (d.anSec) { AN.sel[S.tab] = d.anSec; render(); focusFk('an:' + d.anSec); return true; }
+    if (d.anDrill !== undefined && st) { const g = (AN.groups || [])[Number(d.anDrill)]; if (g) { st.path.push({ level: anLevel(sec), key: g.key == null ? '' : String(g.key), label: g.label }); st.page = 0; render(); } return true; }
+    if (d.anCrumb !== undefined && st) { st.path = st.path.slice(0, Number(d.anCrumb)); st.page = 0; render(); return true; }
+    if (d.anPage && st) { st.page = Math.max(0, st.page + Number(d.anPage)); render(); return true; }
+    if (d.anRetry && sec) { AN.data.delete(anKey(sec)); render(); return true; }
+    return false;
+  }
   function department() {
     const d = S.dept[S.tab]; if (!d) return '';
     const dash = d.dashboards || [], rows = d.rows || [];
     let h = '<div class="cc-dept-head"><div><h3>' + esc(deptLabel(S.tab)) + '</h3><p>' + esc(DEPT_TEXT[S.tab] || '') + '</p></div><div class="cc-dept-links">' + dash.map(x => '<a class="cc-btn sm ghost" href="' + esc(x.route) + '">' + esc(x.label) + icon('open') + '</a>').join('') + '</div></div>';
     const inds = (d.indicators || {})[S.tab] || [];
     if (inds.length) h += '<div class="cc-kpis cc-kpis-d">' + inds.slice(0, 6).map(i => kpi({ label: i.label, value: n0(i.value), tone: i.tone === 'bad' ? 'bad' : i.tone === 'warn' ? 'warn' : '', sub: esc(i.basis) })).join('') + '</div>';
-    const subs = [['actions', 'Actions', rows.filter(a => a.group !== 'verification').length], ['performance', 'Performance']];
+    const subs = [['actions', 'Actions', rows.filter(a => a.group !== 'verification').length], ['performance', 'Performance']].concat(AN_SECTIONS[S.tab] ? [['analysis', 'Deep dive']] : []);
     h += '<div class="cc-seg" role="tablist" aria-label="' + esc(deptLabel(S.tab)) + '">' + subs.map(([k, l, c]) => '<button type="button" role="tab" data-sub="' + k + '" data-fk="sub:' + k + '" aria-selected="' + (S.sub === k) + '">' + t(l) + (c != null ? ' <b>' + n0(c) + '</b>' : '') + '</button>').join('') + '</div>';
     if (S.tab === 'dmcc') return h + dmcc(d);
     if (S.sub === 'performance') h += performance(d);
+    else if (S.sub === 'analysis' && AN_SECTIONS[S.tab]) h += analysis();
     else if (S.sub === 'upcoming') h += upcomingDept(d);
     else if (S.sub === 'checks') h += checks(d);
     else h += deptActions(d);
@@ -1090,7 +1299,7 @@
   /* ───────── Events ───────── */
   function switchTab(k) {
     if (k === S.tab) return; S.tab = k; S.page = 0; S.queueAll = false; S.allRows = null; S.group = ''; S.severity = ''; S.owner = '';
-    if (k !== 'overview' && !['actions', 'performance'].includes(S.sub)) S.sub = 'actions';
+    if (k !== 'overview' && !(['actions', 'performance'].includes(S.sub) || (S.sub === 'analysis' && AN_SECTIONS[k]))) S.sub = 'actions';
     UI.pop = null; persist(); load();
   }
   function applyScope() { S.page = 0; S.queueAll = false; S.allRows = null; UI.pop = null; UI.cal = null; persist(); load(); }
@@ -1125,6 +1334,7 @@
     if (d.key) { const a = ROWS.get(d.key); if (a) openDrawer(a); return; }
     if (d.att) { const k = d.att; S.severity = S.severity === k ? '' : k; S.group = k === 'critical' ? 'escalation' : k === 'unowned' ? (S.group && S.group !== 'decision' ? S.group : 'followup') : (S.group || 'followup'); S.queueAll = false; S.page = 0; render(); return; }
     if (d.group !== undefined) { S.group = d.group; S.page = 0; if (S.queueAll) loadAll(); else render(); return; }
+    if (anClick(d)) return;
     if (d.sub) { S.sub = d.sub; S.page = 0; persist(); render(); if (S.tab === 'dmcc' && S.sub === 'performance') loadDMCC(); return; }
     if (d.page) { S.page = Math.max(0, S.page + Number(d.page)); if (S.tab === 'overview' && S.queueAll) loadAll(); else render(); return; }
     if (d.up !== undefined) { const u = S.overview.upcoming[Number(d.up)]; if (u) u.list ? openList(u.list) : frappe.set_route('Form', u.doctype, u.name); return; }
