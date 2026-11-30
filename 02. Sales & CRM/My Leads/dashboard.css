@@ -530,3 +530,10 @@ button.dms-split-row:hover .dms-split-l bdi { text-decoration: underline; color:
 .dms-root .ml-form textarea { font: inherit; font-size: 13px; resize: vertical; min-height: 80px; }
 @media (pointer: coarse) { .dms-root .ml-acts .dms-btn { min-height: 44px; } }
 @media (max-width: 560px) { .dms-root .ml-ff { min-width: 0; flex: 1 1 100%; } .dms-root .ml-form { grid-template-columns: 1fr; } }
+
+/* action rows that open this dashboard's lead view (button instead of an ERP link) */
+.dms-root .dms-arow-btn { width: calc(100% + 16px); border: 0; border-top: 1px solid var(--dms-grid); background: none; font: inherit; text-align: start; cursor: pointer; }
+.dms-root .dms-arow-btn:first-child { border-top-color: transparent; }
+.dms-root .dms-arow-btn:hover .dms-arow-t bdi, .dms-root .dms-arow-btn:focus-visible .dms-arow-t bdi { text-decoration: underline; }
+.dms-root .ml-st-out { display: flex; align-items: center; gap: 6px; background: var(--dms-raised); }
+.dms-root .ml-st-note { display: block; margin-top: 4px; color: var(--dms-bad); font-weight: 600; }

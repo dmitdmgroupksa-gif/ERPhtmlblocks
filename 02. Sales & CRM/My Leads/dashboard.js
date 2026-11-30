@@ -650,11 +650,16 @@
   }
   function dtLabel(dt) { var L = APP.dtLabels && APP.dtLabels[dt]; return L ? tr(L[0], L[1]) : dt; }
   function arow(it) {
-    return '<a class="dms-arow" href="' + esc(it.href || docUrl(it.dt, it.name)) + '" target="_blank" rel="noopener noreferrer">' +
+    /* it.det: open this dashboard's lead view (salespeople cannot read Lead Allocation forms) */
+    if (it.det) { return arowInner(it, '<button type="button" class="dms-arow dms-arow-btn" data-act="det" data-v="' + esc(it.name) + '">', '</button>', false); }
+    return arowInner(it, '<a class="dms-arow" href="' + esc(it.href || docUrl(it.dt, it.name)) + '" target="_blank" rel="noopener noreferrer">', '</a>', true);
+  }
+  function arowInner(it, open, close, ext) {
+    return open +
       '<span class="dms-prio dms-prio-' + it.p + '">' + esc(tr(PRIO[it.p][0], PRIO[it.p][1])) + '</span>' +
       '<span class="dms-arow-main"><span class="dms-arow-t"><bdi>' + esc(it.title || it.name) + '</bdi><span class="dms-arow-dt">' + esc(dtLabel(it.dt)) + '</span></span><span class="dms-arow-d">' + bdi(it.desc || '') + '</span></span>' +
       '<span class="dms-arow-who">' + (it.who ? bdi(it.who) : '<span class="dms-sm">' + esc(NAtxt()) + '</span>') + '</span>' +
-      '<span class="dms-arow-due dms-tone-' + (it.tone || 'n') + '">' + esc(it.due || '') + '</span><span class="dms-sr"> (' + esc(tr('opens in a new tab', 'يفتح في علامة تبويب جديدة')) + ')</span></a>';
+      '<span class="dms-arow-due dms-tone-' + (it.tone || 'n') + '">' + esc(it.due || '') + '</span>' + (ext ? '<span class="dms-sr"> (' + esc(tr('opens in a new tab', 'يفتح في علامة تبويب جديدة')) + ')</span>' : '') + close;
   }
   function drillId(s) { return s.drill || ((s.client ? 'cli:' : 'srv:') + s.id); }
   function catBtn(s, c) {
@@ -1125,7 +1130,22 @@
   var PRIOS = ['Low', 'Medium', 'High', 'Urgent'];
   var METHODS = ['Call', 'WhatsApp', 'Email', 'Visit', 'Meeting', 'Other'];
   var RES_OK = 'Conversation held', RES_NO = 'Attempted - no response';
+  /* Status after a follow-up comes from its outcome (same rule as the server's my_add_followup). A missed call or an
+     open answer keeps a lead that is already Interested / Quotation Required at that stage. */
+  var KEEP_ST = ['Interested', 'Quotation Required'];
+  function ffStatus(v, cur) {
+    var oc = v.contact_result === RES_NO ? 'No Response' : v.outcome;
+    if (oc === 'Converted') { return 'Converted'; }
+    if (oc === 'Customer Not Interested' || oc === 'Lost') { return 'Closed'; }
+    if (oc === 'Customer Interested') { return 'Interested'; }
+    if (oc === 'Quotation Required') { return 'Quotation Required'; }
+    if (oc === 'No Response') { return KEEP_ST.indexOf(cur) > -1 ? cur : 'No Response'; }
+    if (oc === 'Follow Up Required' || oc === 'Meeting Required') { return KEEP_ST.indexOf(cur) > -1 ? cur : 'Follow Up'; }
+    if (oc === 'Pending') { return KEEP_ST.indexOf(cur) > -1 || cur === 'Follow Up' ? cur : 'Contacted'; }
+    return cur;
+  }
   var CAN_LGL = false; try { CAN_LGL = !!frappe.model.can_read(DTL); } catch (e) { /* not in Desk */ }
+  var CAN_LA = false; try { CAN_LA = !!frappe.model.can_read(DTA); } catch (e) { /* not in Desk */ }   /* Salesman-only users cannot */
   function validPhone(p) { var d = String(p || '').replace(/[^\d+]/g, ''); return d.replace(/\D/g, '').length >= 7 ? d : ''; }
   function validMail(m) { m = String(m || '').trim().replace(/^"+|"+$/g, ''); var mm = m.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/); return mm ? mm[0] : ''; }
   function hasText(v) { return /[^\s\-.]/.test(v || ''); }
@@ -1164,7 +1184,7 @@
   function item(p, tone, kind) {
     return function (r) {
       var od = r.next_follow_up ? diffDays(String(r.next_follow_up).slice(0, 10), TODAY) : 0;
-      return { p: p, score: score(p, 0, kind === 'over' ? od : ageOf(r.assignment_date)), dt: DTA, name: r.name, title: r.customer_name || r.lead, desc: [r.lead, r.status, r.priority].filter(Boolean).join(' · '), who: r.contact_person && hasText(r.contact_person) ? r.contact_person : tr('No contact person', 'بلا جهة اتصال'),
+      return { p: p, det: true, score: score(p, 0, kind === 'over' ? od : ageOf(r.assignment_date)), dt: DTA, name: r.name, title: r.customer_name || r.lead, desc: [r.lead, r.status, r.priority].filter(Boolean).join(' · '), who: r.contact_person && hasText(r.contact_person) ? r.contact_person : tr('No contact person', 'بلا جهة اتصال'),
         due: kind === 'over' ? tr(daysTxt(od) + ' overdue', 'متأخر ' + daysTxt(od)) : kind === 'today' ? tr('Today ', 'اليوم ') + fdt(r.next_follow_up, true).slice(11) : kind === 'dup' ? tr('Duplicate', 'مكرر') : tr('Assigned ', 'أسند ') + fdt(r.assignment_date), tone: tone };
     };
   }
@@ -1283,13 +1303,15 @@
     var v = FF.v, x = FF.x;
     if (FF.done) { return alertBox('info', '<b>' + esc(tr('Follow-up saved.', 'تم حفظ المتابعة.')) + '</b>' + (FF.dupe ? ' ' + esc(tr('(It had already been saved; no duplicate was created.)', '(كان محفوظًا من قبل؛ لم ينشأ تكرار.)')) : '')) + '<div class="dms-actions-row ml-end"><button type="button" class="dms-btn" data-act="det" data-v="' + esc(x.name) + '">' + esc(tr('Back to the lead', 'العودة للعميل')) + '</button><button type="button" class="dms-btn dms-btn-primary" data-act="closeov">' + esc(tr('Done', 'تم')) + '</button></div>'; }
     var att = v.contact_result === RES_NO;
+    v.status = ffStatus(v, x.status);
+    var stNote = v.status === 'Converted' ? tr('Saving marks this lead Converted.', 'الحفظ يجعل هذا العميل محوَّلًا.') : v.status === 'Closed' ? tr('Saving closes this lead.', 'الحفظ يغلق هذا العميل.') : '';
     return '<p class="dms-sm">' + esc(x.lead + ' · ' + x.name) + '<br>' + esc(tr('Only “Conversation held” updates Last contacted. An unanswered attempt is recorded as No Response.', 'فقط "Conversation held" تحدّث آخر تواصل. المحاولة دون رد تسجل كـ No Response.')) + '</p><div class="ml-form">' +
       fld('ff-dt', tr('Follow-up date and time (Riyadh)', 'تاريخ ووقت المتابعة (الرياض)'), '<input id="ff-dt" type="datetime-local" class="dms-input" data-ff="followup_datetime" value="' + esc(v.followup_datetime) + '">') +
       fld('ff-m', tr('Contact method', 'وسيلة التواصل'), '<select id="ff-m" class="dms-input" data-ff="contact_method">' + opts(METHODS, v.contact_method) + '</select>') +
       fld('ff-r', tr('Contact result', 'نتيجة التواصل'), '<select id="ff-r" class="dms-input" data-ff="contact_result">' + opts([RES_OK, RES_NO], v.contact_result) + '</select>') +
       fld('ff-p', tr('Contact person (optional)', 'جهة الاتصال (اختياري)'), '<input id="ff-p" type="text" class="dms-input" data-ff="contact_person" maxlength="140" value="' + esc(v.contact_person) + '">') +
-      fld('ff-o', tr('Outcome', 'النتيجة'), '<select id="ff-o" class="dms-input" data-ff="outcome"' + (att ? ' disabled' : '') + '>' + opts(OUTCOMES, att ? 'No Response' : v.outcome, true) + '</select>') +
-      fld('ff-s', tr('Updated allocation status', 'حالة التوزيع المحدثة'), '<select id="ff-s" class="dms-input" data-ff="status">' + opts(STATUSES, v.status) + '</select>') +
+      fld('ff-o', tr('Outcome *', 'النتيجة *'), '<select id="ff-o" class="dms-input" data-ff="outcome"' + (att ? ' disabled' : '') + '>' + opts(att ? OUTCOMES : OUTCOMES.filter(function (o) { return o !== 'No Response'; }), att ? 'No Response' : v.outcome, true) + '</select>') +
+      fld('ff-s', tr('Status after saving', 'الحالة بعد الحفظ'), '<output id="ff-s" class="dms-input ml-st-out" aria-live="polite"><b>' + esc(v.status) + '</b>' + (v.status !== x.status ? ' <span class="dms-sm">(' + esc(tr('was', 'كانت')) + ' ' + esc(x.status) + ')</span>' : '') + '</output>' + (stNote ? '<span class="dms-sm ml-st-note">' + esc(stNote) + '</span>' : '')) +
       fld('ff-n', tr('Next follow-up (Riyadh)', 'المتابعة القادمة (الرياض)') + (needNext(v) ? ' *' : ''), '<input id="ff-n" type="datetime-local" class="dms-input" data-ff="next_follow_up" value="' + esc(v.next_follow_up) + '">') +
       fld('ff-a', tr('Next action', 'الإجراء التالي'), '<input id="ff-a" type="text" class="dms-input" data-ff="next_action" value="' + esc(v.next_action) + '">') +
       fld('ff-t', tr('Discussion notes / customer requirements *', 'ملاحظات النقاش / متطلبات العميل *'), '<textarea id="ff-t" class="dms-input dms-ta" data-ff="notes" rows="4">' + esc(v.notes) + '</textarea>', true) + '</div>' +
@@ -1299,9 +1321,11 @@
   function needNext(v) { var att = v.contact_result === RES_NO, oc = att ? 'No Response' : v.outcome; return CLOSED.indexOf(v.status) < 0 && (v.status === 'Follow Up' || v.status === 'No Response' || att || NEED_NEXT_OUT.indexOf(oc) > -1); }
   function ffCheck(v) {
     var att = v.contact_result === RES_NO, oc = att ? 'No Response' : v.outcome, fd = toSrv(v.followup_datetime), nx = toSrv(v.next_follow_up);
+    v.status = ffStatus(v, FF.x.status);
     if (!fd) { return tr('Enter the follow-up date and time.', 'أدخل تاريخ ووقت المتابعة.'); }
     if (fd.slice(0, 16) > riyadhNow().replace('T', ' ')) { return tr('Follow-up date/time cannot be in the future.', 'لا يمكن أن يكون وقت المتابعة في المستقبل.'); }
     if (!String(v.notes || '').trim()) { return tr('Discussion notes are required.', 'ملاحظات النقاش مطلوبة.'); }
+    if (!att && !oc) { return tr('Select the outcome of the conversation.', 'اختر نتيجة المحادثة.'); }
     if (!att && oc === 'No Response') { return tr('Outcome “No Response” conflicts with “Conversation held”.', 'النتيجة "No Response" تتعارض مع "Conversation held".'); }
     if (att && ['Contacted', 'Interested', 'Converted'].indexOf(v.status) > -1) { return tr('An unanswered attempt cannot set status ', 'محاولة دون رد لا يمكنها تعيين الحالة ') + v.status + '.'; }
     if (v.status === 'Converted' && ['Customer Not Interested', 'Lost'].indexOf(oc) > -1) { return tr('Outcome conflicts with status Converted.', 'النتيجة تتعارض مع الحالة Converted.'); }
@@ -1347,7 +1371,7 @@
 
   /* ============================================================ drill-downs and events */
   function drill(id) {
-    if (id === 'det' && DET) { return { title: DET.x ? DET.x.customer_name || DET.x.lead : tr('Lead details', 'تفاصيل العميل'), sub: DET.x ? DET.x.lead + ' · ' + DET.x.name : DET.name, body: detBody(), ml: 'det', link: [DTA, DET.name, DET.name], stack: false }; }
+    if (id === 'det' && DET) { return { title: DET.x ? DET.x.customer_name || DET.x.lead : tr('Lead details', 'تفاصيل العميل'), sub: DET.x ? DET.x.lead + ' · ' + DET.x.name : DET.name, body: detBody(), ml: 'det', link: CAN_LA ? [DTA, DET.name, DET.name] : null, stack: false }; }
     if (id === 'ff' && FF) { return { title: tr('Record follow-up — ', 'تسجيل متابعة — ') + (FF.x.customer_name || FF.x.lead), body: ffBody(), ml: 'ff', stack: false }; }
     if (id === 'up' && UP) { return { title: tr('Update follow-up / status — ', 'تحديث المتابعة / الحالة — ') + (UP.x.customer_name || UP.x.lead), body: upBody(), ml: 'up', stack: false }; }
     if (id.indexOf('cli:') === 0) {
@@ -1377,7 +1401,7 @@
   }
   function onInputApp(n) {
     var g = function (k) { return n.getAttribute(k); };
-    if (g('data-ff') && FF) { var k = g('data-ff'), was = needNext(FF.v); FF.v[k] = n.value; if (k === 'contact_result' || (k === 'status' || k === 'outcome') && was !== needNext(FF.v)) { redraw('ff', '[data-ff="' + k + '"]'); } return true; }
+    if (g('data-ff') && FF) { var k = g('data-ff'), was = needNext(FF.v); FF.v[k] = n.value; if (k === 'contact_result' || k === 'outcome' || k === 'status' && was !== needNext(FF.v)) { redraw('ff', '[data-ff="' + k + '"]'); } return true; }
     if (g('data-up') && UP) { var u = g('data-up'); UP.v[u] = n.value; if (u === 'status') { redraw('up', '[data-up="status"]'); } return true; }
     if (g('data-mf')) { if (FU[g('data-mf')] !== n.value) { FU[g('data-mf')] = n.value; if (SS.t_fu) { SS.t_fu.page = 1; } renderSoft(); var f1 = HOST.querySelector('[data-mf="' + g('data-mf') + '"]'); if (f1) { f1.focus(); } } return true; }
     return false;

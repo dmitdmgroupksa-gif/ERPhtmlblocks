@@ -131,7 +131,13 @@ async function run(cfg) {
     if (cfg.pendingTab) { await t.$('[data-act="tab"][data-v="' + cfg.pendingTab + '"]').click(); await t.idle(); }
     assert.ok(await t.$('#dms-pending').count() === 1, 'actions pending panel on the ' + (cfg.pendingTab || 'first') + ' tab'); ok('actions pending section on the ' + (cfg.pendingTab ? '"' + cfg.pendingTab + '"' : 'first') + ' tab');
     const hrefs = await t.$('.dms-arow').evaluateAll(a => a.map(x => x.getAttribute('href')));
-    if (cfg.expectActions !== false) { assert.ok(hrefs.length > 0 && hrefs.every(h => /^\/app\/[a-z0-9-]+\/[^/]+$/.test(h)), 'action rows link to records'); ok('action rows link to ERP records (' + hrefs[0] + ')'); }
+    /* cfg.actionsInPage: rows open the dashboard's own record view (for users who cannot open the ERP form) */
+    if (cfg.actionsInPage) {
+      const rows = await t.$('.dms-arow').evaluateAll(a => a.map(x => [x.tagName, x.dataset.act, x.dataset.v]));
+      assert.ok(rows.length > 0 && rows.every(r => r[0] === 'BUTTON' && r[1] === 'det' && r[2]), 'action rows open the in-page view');
+      await t.$('.dms-arow').first().click(); await t.idle(); assert.equal(await t.$('.dms-modal').count(), 1, 'action row opens the record view');
+      await t.page.keyboard.press('Escape'); await t.idle(); ok('action rows open the in-page record view (' + rows[0][2] + '), no ERP form link');
+    } else if (cfg.expectActions !== false) { assert.ok(hrefs.length > 0 && hrefs.every(h => /^\/app\/[a-z0-9-]+\/[^/]+$/.test(h)), 'action rows link to records'); ok('action rows link to ERP records (' + hrefs[0] + ')'); }
     await shot(t.page, 'overview-en-1440');
     if (cfg.pendingTab) { await t.$('[data-act="tab"][data-v="' + tabs[0] + '"]').click(); await t.idle(); }
     for (const id of tabs.slice(1).concat([tabs[0]])) {

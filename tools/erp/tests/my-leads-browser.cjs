@@ -84,7 +84,11 @@ function bal(a, db) {
       const att = v.contact_result === 'Attempted - no response'; let oc = v.outcome || '';
       if (oc && !OUT.includes(oc)) { fail('Invalid outcome.'); } if (att && !['', 'No Response'].includes(oc)) { fail("An attempt with no response can only have the outcome 'No Response'."); } if (att) { oc = 'No Response'; }
       if (!att && oc === 'No Response') { fail("Outcome 'No Response' conflicts with 'Conversation held'."); }
-      const ns = v.status || h.status; if (!ST.includes(ns)) { fail('Invalid status.'); } if (att && ['Contacted', 'Interested', 'Converted'].includes(ns)) { fail('An unanswered attempt cannot set status ' + ns + '.'); }
+      if (!att && !oc) { fail('Select the outcome of the conversation.'); }
+      /* 2026-11-30: status follows the outcome (server rule); Interested / Quotation Required are kept on a missed call or open answer */
+      const KEEP = ['Interested', 'Quotation Required'], cur = h.status;
+      const ns = oc === 'Converted' ? 'Converted' : ['Customer Not Interested', 'Lost'].includes(oc) ? 'Closed' : oc === 'Customer Interested' ? 'Interested' : oc === 'Quotation Required' ? 'Quotation Required'
+        : oc === 'No Response' ? (KEEP.includes(cur) ? cur : 'No Response') : ['Follow Up Required', 'Meeting Required'].includes(oc) ? (KEEP.includes(cur) ? cur : 'Follow Up') : oc === 'Pending' ? (KEEP.includes(cur) || cur === 'Follow Up' ? cur : 'Contacted') : cur;
       let nx = v.next_follow_up || ''; if (nx && nx <= fd) { fail('Next follow-up must be after the follow-up date/time.'); }
       const closing = CLOSED.includes(ns); if (!closing && (['Follow Up', 'No Response'].includes(ns) || att || NEED.includes(oc)) && !nx) { fail('A next follow-up date/time is required for this status/outcome.'); } if (closing) { nx = ''; }
       const before = h.status; h.status = ns; if (oc) { h.outcome = oc; } h.next_follow_up = nx || null; if (!att && (!h.last_contacted || h.last_contacted < fd)) { h.last_contacted = fd; }
@@ -97,6 +101,7 @@ function bal(a, db) {
 const methods = { bulk_allocate_leads: bal };
 const last = (db, m) => db.calls.filter(c => c.m === m).pop();
 run({
+  actionsInPage: true,   /* Salesman-only users cannot read Lead Allocation forms (2026-11-30) */
   slug: 'my-leads', folder: '02. Sales & CRM/My Leads', build: () => build(false), methods, frappe: { session: { user: ME, user_fullname: 'Me Salesperson' } },
   figures: async (t, H, db) => {
     const s = summary(db), c = s.cards;
@@ -118,12 +123,15 @@ run({
     await t.$('[data-tbl="t_leads"] [data-act="addfu"]').first().click(); await t.$('.dms-modal [data-ff="notes"]').waitFor();
     H.assert.equal(await t.$('[data-ff="followup_datetime"]').inputValue(), TODAY + 'T09:30');
     await t.$('[data-act="ffsave"]').click(); H.assert.match(await t.$('.dms-modal').innerText(), /Discussion notes are required/);
+    await t.$('[data-ff="notes"]').fill('Called twice, no answer'); await t.$('[data-act="ffsave"]').click(); H.assert.match(await t.$('.dms-modal').innerText(), /Select the outcome of the conversation/);
+    H.assert.equal(await t.$('[data-ff="outcome"] option[value="No Response"]').count(), 0); H.ok('a conversation needs an outcome ("No Response" is only for unanswered attempts)');
+    await t.$('[data-ff="outcome"]').selectOption('Customer Interested'); await t.idle(); H.assert.match(await t.$('#ff-s').innerText(), /^Interested/);
+    await t.$('[data-ff="outcome"]').selectOption('Customer Not Interested'); await t.idle(); H.assert.match(await t.$('#ff-s').innerText(), /^Closed/); H.assert.match(await t.$('.dms-modal').innerText(), /Saving closes this lead/);
+    H.assert.equal(await t.$('[data-ff="status"]').count(), 0); H.ok('status after saving follows the outcome (Interested, Not Interested → Closed) and cannot be picked by hand');
     await t.$('[data-ff="contact_result"]').selectOption('Attempted - no response'); await t.idle();
-    H.assert.equal(await t.$('[data-ff="outcome"]').isDisabled(), true); H.assert.equal(await t.$('[data-ff="outcome"]').inputValue(), 'No Response');
-    await t.$('[data-ff="status"]').selectOption('Contacted'); await t.$('[data-ff="notes"]').fill('Called twice, no answer');
-    await t.$('[data-act="ffsave"]').click(); H.assert.match(await t.$('.dms-modal').innerText(), /unanswered attempt cannot set status Contacted/);
-    await t.$('[data-ff="status"]').selectOption('No Response'); await t.$('[data-act="ffsave"]').click();
-    H.assert.match(await t.$('.dms-modal').innerText(), /next follow-up date\/time is required/); H.assert.equal(db.calls.filter(x => x.m === 'my_add_followup').length, 0); H.ok('follow-up form applies the server rules before sending (notes, unanswered attempt, next follow-up)');
+    H.assert.equal(await t.$('[data-ff="outcome"]').isDisabled(), true); H.assert.equal(await t.$('[data-ff="outcome"]').inputValue(), 'No Response'); H.assert.match(await t.$('#ff-s').innerText(), /^No Response/);
+    await t.$('[data-act="ffsave"]').click();
+    H.assert.match(await t.$('.dms-modal').innerText(), /next follow-up date\/time is required/); H.assert.equal(db.calls.filter(x => x.m === 'my_add_followup').length, 0); H.ok('follow-up form applies the server rules before sending (notes, outcome, unanswered attempt, next follow-up)');
     await t.$('[data-ff="next_follow_up"]').fill(add(TODAY, 2) + 'T10:00'); await t.$('[data-act="ffsave"]').click(); await t.idle();
     const fc = last(db, 'my_add_followup'), v = fc.values;
     H.assert.equal(v.allocation, target); H.assert.equal(v.contact_result, 'Attempted - no response'); H.assert.equal(v.outcome, 'No Response'); H.assert.equal(v.status, 'No Response');

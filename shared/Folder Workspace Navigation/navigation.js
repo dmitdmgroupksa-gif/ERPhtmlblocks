@@ -3,6 +3,9 @@
  * Optional: set data-workspace on the HTML section to pin an exact visible folder.
  */
 (function () {
+  /* Workspaces hidden from the sidebar on purpose but still listed on their folder page (2026-11-30). */
+  const FOLDER_ONLY = new Set(['CEO Navigator']);
+  const hiddenHere = p => Number(p.is_hidden) && !FOLDER_ONLY.has(p.name);
   'use strict';
   const scope = typeof root_element !== 'undefined' ? root_element : document;
   const root = scope.querySelector('[data-folder-directory]');
@@ -121,7 +124,7 @@
   function directChildren(allowed, parent) {
     const seen = new Set();
     return allowed.filter(page => {
-      if (Number(page.is_hidden) || Boolean(Number(page.public)) !== Boolean(Number(parent.public))) return false;
+      if (hiddenHere(page) || Boolean(Number(page.public)) !== Boolean(Number(parent.public))) return false;
       if (page.name === parent.name || (page.parent_page !== parent.name && page.parent_page !== parent.title)) return false;
       const key = String(page.name || page.title); if (!key || seen.has(key)) return false; seen.add(key); return true;
     });
@@ -133,7 +136,7 @@
   }
   function card(page) {
     const link = document.createElement('a'); link.className = 'fnav-card'; link.href = url(page); link.dataset.workspaceName = page.name || page.title;
-    const meta = entry(page), hasChildren = pages.some(p => !Number(p.is_hidden) && p.parent_page === page.title && Number(p.public) === Number(page.public));
+    const meta = entry(page), hasChildren = pages.some(p => !hiddenHere(p) && p.parent_page === page.title && Number(p.public) === Number(page.public));
     link.appendChild(icon(hasChildren ? 'folder' : meta?.[3] || 'grid', 'fnav-icon'));
     const copy = document.createElement('span'); copy.className = 'fnav-copy';
     const label = document.createElement('span'); label.className = 'fnav-title'; label.textContent = title(page);
@@ -179,7 +182,7 @@
       const response = await desk.call({ method: 'frappe.desk.desktop.get_workspace_sidebar_items', args: {}, type: 'GET', freeze: false, silent: true, timeout: 30000 });
       if (disposed || token !== generation) return;
       if (response?.exc || !Array.isArray(response?.message?.pages)) throw new Error('Invalid sidebar response');
-      pages = response.message.pages.filter(p => p && typeof p === 'object' && (p.name || p.title) && !Number(p.is_hidden) && (Number(p.public) || p.for_user === desk.session.user));
+      pages = response.message.pages.filter(p => p && typeof p === 'object' && (p.name || p.title) && !hiddenHere(p) && (Number(p.public) || p.for_user === desk.session.user));
       folder = currentFolder(pages);
       if (!folder) { phase = 'context'; children = []; }
       else { children = directChildren(pages, folder); phase = 'ready'; }
