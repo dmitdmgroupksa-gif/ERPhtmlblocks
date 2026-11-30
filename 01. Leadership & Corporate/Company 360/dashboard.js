@@ -11,6 +11,9 @@
   const controller = new AbortController();
   let disposed = false, gen = 0;
   host.c3Dispose = () => { disposed = true; gen++; controller.abort(); };
+  /* Keys typed in a field stop here: past the shadow root Frappe sees the block, not the field, and its global
+     shortcuts would send the keystrokes to the ERP search bar (same guard as the DM kit). */
+  ['keydown', 'keypress', 'keyup'].forEach(type => host.addEventListener(type, ev => { const n = ev.composedPath ? ev.composedPath()[0] : ev.target; if (n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable)) ev.stopPropagation(); }));
 
   const COS = [
     { key: 'dmg', company: 'Durar Masagh Trading Company', short: 'DMG', name: 'Durar Masagh Trading Co.', line: 'Building materials, industrial supply & scaffolding', slug: 'company-dmg' },

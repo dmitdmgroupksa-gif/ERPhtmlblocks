@@ -14,6 +14,9 @@
   const controller = new AbortController();
   let disposed = false, gen = 0, queueGen = 0, searchTimer;
   host._ccDispose = () => { disposed = true; gen++; clearTimeout(searchTimer); controller.abort(); };
+  /* Keys typed in a field stop here: past the shadow root Frappe sees the block, not the field, and its global
+     shortcuts would send the keystrokes to the ERP search bar (same guard as the DM kit). */
+  ['keydown', 'keypress', 'keyup'].forEach(type => host.addEventListener(type, ev => { const n = ev.composedPath ? ev.composedPath()[0] : ev.target; if (n && (/^(INPUT|TEXTAREA|SELECT)$/.test(n.tagName) || n.isContentEditable)) ev.stopPropagation(); }));
 
   const API = 'ceo_command_center_api';
  const STORE = 'cc-v2-state', CACHE = 'cc-v10-cache';
