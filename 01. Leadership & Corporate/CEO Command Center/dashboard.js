@@ -182,6 +182,8 @@
       if (v.lang === 'ar') S.lang = 'ar';
       ['tab', 'sub', 'company', 'window', 'period', 'from', 'to'].forEach(k => { if (v[k] != null) S[k] = v[k]; });
     } catch (e) { /* storage unavailable: defaults */ }
+    /* deep link from the CEO Navigator: ?tab=signals | approvals | overview */
+    try { const q = new URLSearchParams(location.search).get('tab'); if (['signals', 'approvals', 'overview'].includes(q)) S.tab = q; } catch (e) { /* no query */ }
   }
   function persist() { try { localStorage.setItem(STORE, JSON.stringify({ lang: S.lang, tab: S.tab, sub: S.sub, company: S.company, window: S.window, period: S.period, from: S.from, to: S.to })); } catch (e) { /* optional */ } }
 
@@ -377,7 +379,7 @@
     load();                                                            // first view in parallel with bootstrap
     try {
       S.boot = await bootP;
-      const valid = ['overview', 'approvals'].concat(EXTRA_TABS().map(x => x[0]), S.boot.departments.map(d => d.key));
+      const valid = ['overview', 'approvals', 'signals'].concat(EXTRA_TABS().map(x => x[0]), S.boot.departments.map(d => d.key));
       if (!valid.includes(S.tab)) { S.notices.push('Your remembered tab is no longer available, so Overview is shown.'); S.tab = 'overview'; load(); }
       if (S.company && !S.boot.companies.some(c => c.name === S.company)) { S.notices.push('Your remembered company is not accessible any more; showing all permitted companies.'); S.company = ''; persist(); load(true); }
       if (![7, 14, 30].includes(Number(S.window))) S.window = 7;
