@@ -721,9 +721,10 @@
   function sigCard(s) {
     const k = (s.kind || '').toLowerCase(), subj = s.subject_doctype && s.subject_name ? '<a class="cc-link" href="' + esc(anSlug(s.subject_doctype) + '/' + encodeURIComponent(s.subject_name)) + '">' + esc(t('Open') + ' ' + s.subject_doctype) + icon('open') + '</a>' : '';
     const btn = (st, label) => '<button type="button" class="cc-btn sm' + (st === 'Dismissed' ? ' ghost' : '') + '" data-sig-set="' + esc(s.name + '|' + st) + '">' + t(label) + '</button>';
-    const acts = canSetSig() ? (sigOpen(s) ? (s.status === 'Open' ? btn('Seen', 'Mark seen') : '') + btn('Actioned', 'Actioned') + btn('Dismissed', 'Dismiss') : btn('Open', 'Reopen')) : '';
+    const assign = canSetSig() && sigOpen(s) && SIG_ASSIGNABLE.includes(s.kind) ? '<button type="button" class="cc-btn sm primary" data-sig-assign="' + esc(s.name) + '" data-fk="sigas:' + esc(s.name) + '">' + t('Assign') + '</button>' : '';
+    const acts = canSetSig() ? assign + (sigOpen(s) ? (s.status === 'Open' ? btn('Seen', 'Mark seen') : '') + btn('Actioned', 'Actioned') + btn('Dismissed', 'Dismiss') : btn('Open', 'Reopen')) : '';
     return '<article class="cc-sig k-' + esc(k) + '"><div class="cc-sig-h"><span class="cc-sig-k">' + esc(t(s.kind)) + '</span>' + (SIG_GROUP[s.rule] ? '<span class="muted">' + esc(t(SIG_GROUP[s.rule])) + '</span>' : '')
-      + '<span class="muted">' + esc(t(SIG_DEPT[s.department] || s.department || '')) + '</span>' + (s.status !== 'Open' ? pill(s.status, s.status === 'Actioned' ? 'good' : 'muted') : '') + '<span class="cc-sig-s" title="' + esc(t('Score: urgency or value, 0–100')) + '"><span class="cc-att-b"><i style="width:' + Math.max(4, Math.min(100, s.score || 0)) + '%"></i></span><b>' + n0(s.score) + '</b></span></div>'
+      + '<span class="muted">' + esc(t(SIG_DEPT[s.department] || s.department || '')) + '</span>' + (s.status !== 'Open' ? pill(s.status, s.status === 'Actioned' ? 'good' : 'muted') : '') + (s._sentTo ? pill(t('Sent to') + ' ' + s._sentTo, 'good') : '') + '<span class="cc-sig-s" title="' + esc(t('Score: urgency or value, 0–100')) + '"><span class="cc-att-b"><i style="width:' + Math.max(4, Math.min(100, s.score || 0)) + '%"></i></span><b>' + n0(s.score) + '</b></span></div>'
       + '<h4>' + esc(s.title) + '</h4><p class="cc-sig-why"><b>' + t('Why') + ':</b> ' + esc(s.explanation || '') + '</p>'
       + (s.action_hint ? '<p class="cc-sig-do"><b>' + t('Suggested') + ':</b> ' + esc(s.action_hint) + (s.owner_hint ? ' <span class="muted">· ' + t('Who') + ': ' + esc(s.owner_hint) + '</span>' : '') + '</p>' : '')
       + '<div class="cc-sig-f"><span class="muted">' + esc(t('First seen') + ' ' + String(s.first_seen || '').slice(0, 10)) + (s.status_by && !sigOpen(s) ? ' · ' + esc(s.status_by) : '') + '</span>' + subj + '<span class="cc-sig-b">' + acts + '</span></div></article>';
@@ -740,6 +741,169 @@
       try { await post('ceo_signals', { action: 'set_status', name: p[0], status: p[1] }); } catch (e) { s.status = prev; render(); toast(t('Could not update:') + ' ' + e.message); }
       return true;
     }
+    return false;
+  }
+  /* ───────── Assign a signal: a picture of the card and the CEO's note go to an employee in Durar Messenger ─────────
+     Sent through the durar_messenger Server Script as the signed-in user (the CEO's own account), with the same calls as the
+     Messenger block: conversations.direct → files.ticket → upload the PNG → messages.send with the note as the picture's caption. */
+  Object.assign(AR, { 'Assign': 'إسناد', 'Assign to an employee': 'إسناد إلى موظف', 'Employee': 'الموظف', 'Search name, department or designation': 'ابحث بالاسم أو القسم أو المسمى',
+    'Note (optional)': 'ملاحظة (اختيارية)', 'Send': 'إرسال', 'Sending…': 'جارٍ الإرسال…', 'Choose an employee': 'اختر موظفًا', 'Loading employees…': 'جارٍ تحميل الموظفين…',
+    'No employee matches': 'لا يوجد موظف مطابق', 'Could not load employees:': 'تعذر تحميل الموظفين:', 'Could not send:': 'تعذر الإرسال:', 'Sent to': 'أُرسل إلى',
+    'in Durar Messenger.': 'في مراسلة درر.', 'Sent from your own Durar Messenger account as a picture of this signal, with your note below it.': 'يُرسل من حسابك في مراسلة درر كصورة لهذا المؤشر، وملاحظتك أسفلها.',
+    'Assigned to you by': 'أسنده إليك', 'Please follow up and update me.': 'يرجى المتابعة وإبلاغي بالمستجدات.', 'Open in ERP': 'فتح في النظام', 'Upload failed.': 'فشل الرفع.',
+    'Suggested action': 'الإجراء المقترح', 'First seen': 'أول ظهور', 'Score': 'الدرجة', 'Picture that will be sent': 'الصورة التي سترسل' });
+  const SIG_ASSIGNABLE = ['Risk', 'Opportunity', 'Anomaly'];
+  const SA = { open: null, q: '', user: '', note: '', busy: false, done: '', error: '', people: null, loadErr: '', png: '', blob: null, clientId: '' };
+  const SIG_INK = { risk: ['#c0392b', '#a8321f'], opportunity: ['#18794e', '#17714a'], anomaly: ['#b7791f', '#7d5200'], recommendation: ['#2b4fc1', '#1d3a9f'] };
+  const msgr = (operation, data) => post('durar_messenger', { operation, data: JSON.stringify(data || {}) });
+  /* The signal card drawn on a canvas (light theme, whatever the ERP theme), so the employee sees what the CEO saw. */
+  function sigPicture(s) {
+    const W = 600, P = 2, rtl = S.lang === 'ar', font = rtl ? "'IBM Plex Sans Arabic', 'IBM Plex Sans', 'Segoe UI', Tahoma, Arial, sans-serif" : "'IBM Plex Sans', 'Segoe UI', Arial, sans-serif";
+    const c = document.createElement('canvas'); c.width = W * P; c.height = 1800 * P;
+    const x = c.getContext('2d'); x.scale(P, P); x.direction = rtl ? 'rtl' : 'ltr'; x.textBaseline = 'alphabetic';
+    const k = (s.kind || '').toLowerCase(), ink = SIG_INK[k] || SIG_INK.recommendation;
+    const L = 56, R = W - 44, w = R - L, X = rtl ? R : L, Xend = rtl ? L : R;
+    /* each line takes its own direction, so English text keeps its punctuation in the Arabic layout */
+    const put = (l, px, py) => { x.direction = /[؀-ۿ]/.test(l) ? 'rtl' : 'ltr'; x.fillText(l, px, py); };
+    const set = (size, weight, color) => { x.font = (weight || 400) + ' ' + size + 'px ' + font; x.fillStyle = color || '#16202e'; };
+    const lines = (text, max, limit) => {
+      const out = [];
+      for (const para of String(text || '').split(/\n/)) {
+        let line = '';
+        for (let word of para.split(/\s+/).filter(Boolean)) {
+          const test = line ? line + ' ' + word : word;
+          if (x.measureText(test).width <= max) { line = test; continue; }
+          if (line) out.push(line); line = '';
+          while (x.measureText(word).width > max) { let i = word.length - 1; while (i > 1 && x.measureText(word.slice(0, i)).width > max) i--; out.push(word.slice(0, i)); word = word.slice(i); }
+          line = word;
+        }
+        if (line) out.push(line);
+      }
+      if (out.length > limit) { out.length = limit; out[limit - 1] = out[limit - 1].replace(/\s*\S*$/, '') + ' …'; }
+      return out;
+    };
+    let y = 66;
+    x.textAlign = rtl ? 'right' : 'left';
+    /* header: kind · group · department, score on the other side */
+    set(14, 600, ink[1]); const kind = t(s.kind || '').toUpperCase(); x.fillText(kind, X, y);
+    const kw = x.measureText(kind).width;
+    set(14, 400, '#5f6d82');
+    const meta = [SIG_GROUP[s.rule] ? t(SIG_GROUP[s.rule]) : '', t(SIG_DEPT[s.department] || s.department || '')].filter(Boolean).join('  ·  ');
+    if (meta) x.fillText('  ·  ' + meta, rtl ? X - kw : X + kw, y);
+    const score = Math.max(0, Math.min(100, Number(s.score) || 0)), bw = 60;
+    set(14, 600, '#16202e'); x.textAlign = rtl ? 'left' : 'right'; x.fillText(n0(s.score), Xend, y);
+    const sw = x.measureText(n0(s.score)).width + 10, bx = rtl ? Xend + sw : Xend - sw - bw;
+    x.fillStyle = '#dde2e9'; x.fillRect(bx, y - 10, bw, 7); x.fillStyle = ink[0]; x.fillRect(rtl ? bx + bw - bw * score / 100 : bx, y - 10, bw * score / 100, 7);
+    set(12, 400, '#5f6d82'); x.fillText(t('Score'), rtl ? bx + bw + 8 : bx - 8, y); x.textAlign = rtl ? 'right' : 'left';
+    /* title */
+    y += 46; set(26, 600, '#16202e');
+    for (const l of lines(s.title, w, 5)) { put(l, X, y); y += 34; }
+    const section = (label, text, limit) => {
+      if (!text) return;
+      y += 16; set(12.5, 600, '#5f6d82'); x.fillText(t(label).toUpperCase(), X, y); y += 27;
+      set(18, 400, '#47556a'); for (const l of lines(text, w, limit)) { put(l, X, y); y += 26; }
+    };
+    section('Why', s.explanation, 12);
+    section('Suggested action', (s.action_hint || '') + (s.owner_hint ? '\n' + t('Who') + ': ' + s.owner_hint : ''), 8);
+    /* footer */
+    y += 22; x.fillStyle = '#dde2e9'; x.fillRect(L, y, w, 1); y += 30;
+    const left = [s.first_seen ? t('First seen') + ' ' + String(s.first_seen).slice(0, 10) : '', s.subject_doctype && s.subject_name ? s.subject_doctype + ': ' + s.subject_name : ''].filter(Boolean).join('  ·  ');
+    set(14, 400, '#5f6d82'); for (const l of lines(left, w, 2)) { put(l, X, y); y += 22; }
+    set(14, 600, '#0f2147'); put(lines('DM Group · ' + t('CEO Command Centre') + ' · ' + today(), w, 1)[0], X, y + 4);
+    const H = y + 44;
+    /* card behind the content: drawn last, beneath it */
+    x.globalCompositeOperation = 'destination-over';
+    const r = 14, cx = 20, cy = 20, cw = W - 40, ch = H - 40;
+    x.fillStyle = ink[0]; x.beginPath(); x.roundRect ? x.roundRect(rtl ? cx + cw - 14 : cx, cy, 14, ch, [r]) : x.rect(rtl ? cx + cw - 14 : cx, cy, 14, ch); x.fill();
+    x.fillStyle = '#ffffff'; x.beginPath(); x.roundRect ? x.roundRect(cx + (rtl ? 0 : 6), cy, cw - 6, ch, rtl ? [r, 0, 0, r] : [0, r, r, 0]) : x.rect(cx + (rtl ? 0 : 6), cy, cw - 6, ch); x.fill();
+    x.fillStyle = '#eef1f5'; x.fillRect(0, 0, W, H);
+    const out = document.createElement('canvas'); out.width = W * P; out.height = H * P;
+    out.getContext('2d').drawImage(c, 0, 0, W * P, H * P, 0, 0, W * P, H * P);
+    return out;
+  }
+  function saOpen(name) {
+    const s = ((S.signals && S.signals.signals) || []).find(x => x.name === name); if (!s) return;
+    SA.open = name; SA.q = ''; SA.user = ''; SA.note = ''; SA.busy = false; SA.done = ''; SA.error = ''; SA.blob = null; SA.png = '';
+    SA.clientId = 'ceosig' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    SA.returnFocus = 'sigas:' + name;
+    try { const cv = sigPicture(s); SA.png = cv.toDataURL('image/png'); cv.toBlob(b => { if (SA.open === name) SA.blob = b; }, 'image/png'); } catch (e) { SA.error = e.message || String(e); }
+    render(); setTimeout(() => focusFk('saq'), 0);
+    if (!SA.people) {
+      SA.loadErr = '';
+      msgr('directory').then(r => {
+        const mine = me();
+        SA.people = ((r && r.people) || []).filter(p => p.user && p.user !== mine).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      }).catch(e => { SA.loadErr = e.message || String(e); }).then(() => { if (SA.open && !disposed) render(); });
+    }
+  }
+  function saClose() { if (SA.busy) return; const back = SA.returnFocus; SA.open = null; render(); if (back) focusFk(back); }
+  const saHay = p => (p.name + ' ' + (p.designation || '') + ' ' + (p.department || '') + ' ' + p.user).toLowerCase();
+  function saModal() {
+    if (!SA.open) return '';
+    const s = ((S.signals && S.signals.signals) || []).find(x => x.name === SA.open); if (!s) return '';
+    const head = '<header class="sa-head"><div><h3 id="sa-t">' + t('Assign to an employee') + '</h3><p class="muted">' + esc(t(s.kind)) + ' · ' + esc(s.title) + '</p></div><button type="button" class="cc-close" data-sa-close="1" data-fk="saclose" aria-label="' + t('Close') + '"' + (SA.busy ? ' disabled' : '') + '>' + icon('x') + '</button></header>';
+    const pic = SA.png ? '<img class="sa-pic" src="' + SA.png + '" alt="' + esc(t('Picture that will be sent')) + '">' : '';
+    if (SA.done) return '<div class="cc-backdrop ap-modal-bg"></div><div class="ap-modal sa-modal" role="dialog" aria-modal="true" aria-labelledby="sa-t">' + head
+      + '<p class="sa-ok" role="status">' + icon('check') + '<span>' + t('Sent to') + ' <b>' + esc(SA.done) + '</b> ' + t('in Durar Messenger.') + '</span></p>' + pic
+      + '<footer><button type="button" class="cc-btn primary" data-sa-close="1" data-fk="sadone">' + t('Done') + '</button></footer></div>';
+    const q = SA.q.toLowerCase();
+    let people;
+    if (SA.loadErr) people = '<p class="cc-neg">' + t('Could not load employees:') + ' ' + esc(SA.loadErr) + '</p>';
+    else if (!SA.people) people = '<p class="muted" role="status">' + t('Loading employees…') + '</p>';
+    else people = '<div class="sa-people" role="listbox" aria-label="' + esc(t('Employee')) + '">' + SA.people.map(p => {
+      const ini = String(p.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+      return '<button type="button" role="option" class="sa-p" data-sa-user="' + esc(p.user) + '" data-fk="sau:' + esc(p.user) + '" data-hay="' + esc(saHay(p)) + '" aria-selected="' + (SA.user === p.user) + '"' + (q && !saHay(p).includes(q) ? ' hidden' : '')
+        + (SA.busy ? ' disabled' : '') + '><span class="sa-av" aria-hidden="true">' + esc(ini) + '</span><span class="sa-pn"><b>' + esc(p.name) + '</b><small>' + esc([p.designation, p.department].filter(Boolean).join(' · ')) + '</small></span>' + (SA.user === p.user ? icon('check') : '') + '</button>';
+    }).join('') + '<p class="muted sa-none"' + (SA.people.some(p => !q || saHay(p).includes(q)) ? ' hidden' : '') + '>' + t('No employee matches') + '</p></div>';
+    const chosen = SA.people && SA.people.find(p => p.user === SA.user);
+    return '<div class="cc-backdrop ap-modal-bg"></div><div class="ap-modal sa-modal" role="dialog" aria-modal="true" aria-labelledby="sa-t">' + head + pic
+      + '<label class="ap-reason-box"><span>' + t('Employee') + (chosen ? ': <b>' + esc(chosen.name) + '</b>' : '') + '</span><input type="search" class="cc-input" data-sa-q data-fk="saq" autocomplete="off" placeholder="' + esc(t('Search name, department or designation')) + '" value="' + esc(SA.q) + '"' + (SA.busy ? ' disabled' : '') + '></label>' + people
+      + '<label class="ap-reason-box">' + t('Note (optional)') + '<textarea data-sa-note data-fk="sanote" rows="3" maxlength="1500"' + (SA.busy ? ' disabled' : '') + '>' + esc(SA.note) + '</textarea></label>'
+      + (SA.error ? '<p class="cc-neg" role="alert">' + t('Could not send:') + ' ' + esc(SA.error) + '</p>' : '')
+      + '<p class="cc-basis">' + t('Sent from your own Durar Messenger account as a picture of this signal, with your note below it.') + '</p>'
+      + '<footer><button type="button" class="cc-btn" data-sa-close="1" data-fk="sacancel"' + (SA.busy ? ' disabled' : '') + '>' + t('Cancel') + '</button><button type="button" class="cc-btn primary" data-sa-send="1" data-fk="sasend"' + (SA.busy || !SA.user || !SA.png ? ' disabled' : '') + '>' + t(SA.busy ? 'Sending…' : 'Send') + '</button></footer></div>';
+  }
+  function saFilter() {
+    const q = SA.q.toLowerCase(); let any = false;
+    host.querySelectorAll('.sa-p').forEach(b => { const hit = !q || b.dataset.hay.includes(q); b.hidden = !hit; any = any || hit; });
+    const none = host.querySelector('.sa-none'); if (none) none.hidden = any;
+  }
+  function saCaption(s) {
+    const who = (frappe.session && (frappe.session.user_fullname || frappe.session.user)) || '';
+    const link = s.subject_doctype && s.subject_name ? location.origin + anSlug(s.subject_doctype) + '/' + encodeURIComponent(s.subject_name) : '';
+    return [SA.note, (SA.note ? '\n' : '') + t('Assigned to you by') + ' ' + who + ' · ' + t(s.kind) + ': ' + s.title, t('Please follow up and update me.'), link ? t('Open in ERP') + ': ' + link : '']
+      .filter(Boolean).join('\n').slice(0, 3900);
+  }
+  async function saSend() {
+    const s = ((S.signals && S.signals.signals) || []).find(x => x.name === SA.open); if (!s || SA.busy || !SA.user) return;
+    SA.note = (host.querySelector('[data-sa-note]')?.value || '').trim().slice(0, 1500);
+    SA.busy = true; SA.error = ''; render();
+    const person = SA.people.find(p => p.user === SA.user);
+    try {
+      const blob = SA.blob || await new Promise((ok, no) => { try { const cv = sigPicture(s); cv.toBlob(b => (b ? ok(b) : no(new Error(t('Upload failed.')))), 'image/png'); } catch (e) { no(e); } });
+      const { conversation } = await msgr('conversations.direct', { user: SA.user });
+      const ticket = await msgr('files.ticket', { conversationId: conversation.id });
+      let res;
+      try {
+        res = await fetch(ticket.url, { method: 'POST', mode: 'cors', credentials: 'omit', signal: controller.signal, body: blob,
+          headers: { 'Content-Type': 'image/png', 'X-File-Name': encodeURIComponent((s.kind || 'Signal') + ' - ' + String(s.title || '').replace(/[^\w؀-ۿ -]+/g, ' ').trim().slice(0, 60) + '.png') } });
+      } catch (e) { if (disposed) return; throw new Error(t('Upload failed.')); }
+      const up = await res.json().catch(() => ({}));
+      if (!res.ok || !up.file || !up.file.id) throw new Error(up.error || t('Upload failed.'));
+      await msgr('messages.send', { conversationId: conversation.id, clientId: SA.clientId, body: saCaption(s), fileId: up.file.id });
+      SA.done = person ? person.name : SA.user; s._sentTo = SA.done;
+      /* a record on the signal itself; the message is already delivered, so a failure here is not shown */
+      post('frappe.desk.form.utils.add_comment', { reference_doctype: 'CEO Signal', reference_name: s.name, content: esc('Assigned to ' + SA.done + ' (' + SA.user + ') in Durar Messenger' + (SA.note ? ': ' + SA.note : '')), comment_email: me(), comment_by: (frappe.session && frappe.session.user_fullname) || me() }).catch(() => {});
+    } catch (e) { SA.error = e.message || String(e); }
+    if (disposed) return;
+    SA.busy = false; render();
+  }
+  function saClick(d) {
+    if (d.sigAssign) { saOpen(d.sigAssign); return true; }
+    if (!SA.open) return false;
+    if (d.saClose) { saClose(); return true; }
+    if (d.saUser) { if (!SA.busy) { SA.note = host.querySelector('[data-sa-note]')?.value ?? SA.note; SA.user = d.saUser; SA.error = ''; render(); } return true; }
+    if (d.saSend) { saSend(); return true; }
     return false;
   }
   /* ───────── Deep dive: the views of CEO Command Center v1, read from v1's own server scripts (same figures) ─────────
@@ -1342,6 +1506,7 @@
       const input = host.querySelector('[data-apcomment]');
       if (input) AP.confirm.comment = input.value;
     }
+    if (SA.open && !SA.busy) { const n = host.querySelector('[data-sa-note]'); if (n) SA.note = n.value; }
     let body = '';
     if (S.error && !d) body = stateBox(/permission|access/i.test(S.error) ? 'restricted' : 'error', /permission|access/i.test(S.error) ? 'Permission restricted' : 'Source unavailable', S.error) + '<p class="cc-center"><button class="cc-btn" data-action="refresh">' + t('Retry') + '</button></p>';
     else if (!d || d._key !== key() && S.busy) body = skeleton();
@@ -1350,7 +1515,7 @@
       + (S.refreshError ? '<div class="cc-note bad">' + t('Could not refresh:') + ' ' + esc(S.refreshError) + ' <button class="cc-link" data-action="refresh">' + t('Retry') + '</button></div>' : '');
     const foot = S.tab === 'approvals' ? t('Decisions are applied through the ERP workflow with your own permissions, exactly like the button on each form, and are recorded in the document history. Priority rules: urgent = deadline within 3 days, in progress or value ≥ 50,000; high = deadline within 14 days or value ≥ 10,000; routine = requests under 1,000; stale = dates already passed.')
       : 'Read-only. Actions include all open work regardless of the performance period. Unavailable, restricted or unconfigured sources are labelled, never shown as zero. Policy ' + esc(S.boot?.policy?.version || '') + ': stalled = ' + esc(S.boot?.policy?.stale_days || 14) + ' days without change; receivables follow-up after ' + esc(S.boot?.policy?.ar_followup_days || 60) + ' days overdue.';
-    const layer = S.tab === 'approvals' ? apDrawer() + apModal() + (AP.toast ? '<div class="ap-toast" role="status">' + esc(AP.toast) + '</div>' : '') : drawer();
+    const layer = S.tab === 'approvals' ? apDrawer() + apModal() + (AP.toast ? '<div class="ap-toast" role="status">' + esc(AP.toast) + '</div>' : '') : drawer() + saModal();
     host.innerHTML = '<div class="cc-app">' + toolbar() + chips() + tabs() + '<div class="cc-sheet" role="tabpanel" id="cc-panel" aria-labelledby="cc-tab-' + S.tab + '">' + notes + body + '<p class="cc-footnote">' + foot + '</p></div></div><div class="cc-layer">' + layer + '</div>';
         showNames();
     const dialog = host.querySelector('.ap-modal') || host.querySelector('.cc-drawer');
@@ -1389,6 +1554,7 @@
     const d = el.dataset;
     if (el.tagName === 'A') return;
     if (apClick(el, d)) return;
+    if ((d.sigAssign || SA.open) && saClick(d)) return;
     if (d.sigKind !== undefined || d.sigHandled || d.sigMore || d.sigRefresh || d.sigSet) { sigClick(d, el); return; }
     if (d.tab) return switchTab(d.tab);
     if (d.lang) { if (S.lang !== d.lang) { S.lang = d.lang; persist(); UI.pop = null; render(); } return; }
@@ -1442,6 +1608,7 @@
   document.addEventListener('keydown', ev => {
     if (ev.key !== 'Escape') return;
     if (UI.pop) { closePop(true); return; }
+    if (SA.open) { saClose(); return; }
     if (AP.confirm && !AP.confirm.running) { AP.confirm = null; render(); }
     else if (AP.open) { AP.open = null; render(); }
     else if (S.drawer) { S.drawer = null; render(); }
@@ -1457,15 +1624,18 @@
   }, { signal: controller.signal });
   host.addEventListener('input', ev => {
     if (ev.target.matches('[data-fs]')) { UI.fs = ev.target.value; render(); return; }
+    if (ev.target.matches('[data-sa-q]')) { SA.q = ev.target.value.trim(); saFilter(); return; }
     if (!ev.target.matches('[data-search]')) return;
     const v = ev.target.value; clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { S.q = v.trim(); S.page = 0; if (S.tab === 'overview' && S.queueAll) loadAll(); else render(); }, 250);
   }, { signal: controller.signal });
   host.addEventListener('keydown', ev => {
-    if (ev.key === 'Tab' && (S.drawer || AP.open || AP.confirm)) {
+    /* the field guard above keeps Escape from the document, so the popup closes here */
+    if (ev.key === 'Escape' && SA.open) { ev.preventDefault(); saClose(); return; }
+    if (ev.key === 'Tab' && (S.drawer || AP.open || AP.confirm || SA.open)) {
       const dialog = host.querySelector('.ap-modal') || host.querySelector('.cc-drawer');
       if (!dialog) return;
-      const f = [...dialog.querySelectorAll('button:not([disabled]), a[href], textarea:not([disabled])')]; if (!f.length) return;
+      const f = [...dialog.querySelectorAll('button:not([disabled]):not([hidden]), a[href], textarea:not([disabled]), input:not([disabled])')]; if (!f.length) return;
       const act = root.activeElement || document.activeElement, i = f.indexOf(act);
       if (ev.shiftKey && i <= 0) { ev.preventDefault(); f[f.length - 1].focus(); } else if (!ev.shiftKey && i === f.length - 1) { ev.preventDefault(); f[0].focus(); }
     }

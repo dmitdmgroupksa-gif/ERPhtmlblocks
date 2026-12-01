@@ -610,3 +610,20 @@
 .cc .cc-sig-why, .cc .cc-sig-do { margin: 2px 0; color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
 .cc .cc-sig-f { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 6px; font-size: 12px; }
 .cc .cc-sig-b { margin-inline-start: auto; display: inline-flex; gap: 6px; flex-wrap: wrap; }
+/* Assign a signal to an employee (Durar Messenger) */
+.cc .sa-modal { width: min(600px, calc(100vw - 24px)); }
+.cc .sa-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.cc .sa-head p { font-size: 12.5px; margin-top: 2px; overflow-wrap: anywhere; }
+.cc .sa-pic { display: block; width: 100%; max-height: 220px; object-fit: contain; object-position: top; border: 1px solid var(--line); border-radius: var(--r-sm); background: #eef1f5; }
+.cc .sa-people { display: grid; gap: 2px; max-height: 232px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 4px; }
+.cc .sa-p { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); text-align: start; cursor: pointer; }
+.cc .sa-p[hidden] { display: none; }
+.cc .sa-p:hover:not(:disabled) { background: var(--paper-2); }
+.cc .sa-p[aria-selected='true'] { background: var(--royal-soft); color: var(--royal-ink); }
+.cc .sa-p .cc-ico { margin-inline-start: auto; flex: none; }
+.cc .sa-av { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 50%; background: var(--paper-2); color: var(--ink-2); font-size: 11.5px; font-weight: 600; }
+.cc .sa-pn { display: grid; min-width: 0; }
+.cc .sa-pn b { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc .sa-pn small { color: var(--ink-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc .sa-none { padding: 8px; font-size: 12.5px; }
+.cc .sa-ok { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--green-ink); font-size: 13.5px; }
