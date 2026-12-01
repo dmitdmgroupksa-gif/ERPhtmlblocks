@@ -691,7 +691,6 @@
     fin_revenue_ytd: 'Growth', fin_cash_drop: 'Cash & balance sheet', fin_dso_up: 'Cash & balance sheet', fin_inventory_build: 'Cash & balance sheet', fin_leverage: 'Cash & balance sheet' };
   const SIG_DEPT = { sales: 'Sales', finance: 'Finance', procurement: 'Procurement', operations: 'Operations', people: 'People & Admin', it: 'IT & Assets', legal: 'Legal' };
   const SIG_SVG = {
-    reports: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V12M10 20V8M15 20V4M20 20v-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>',
     alerts: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg>',
     fin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M6 16l4-5 3 3 5-7M15 7h3v3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     recs: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3zM12 0v1M3 9H2M22 9h-1M5 3l.8.8M19 3l-.8.8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>'
@@ -707,10 +706,9 @@
     const pill3 = (icon, title, rows, foot) => '<section class="cc-pillar"><span class="cc-pillar-i">' + SIG_SVG[icon] + '</span><h3>' + esc(t(title)) + '</h3><div class="cc-pillar-l">' + rows.join('') + '</div>' + (foot || '') + '</section>';
     const prow = (label, n, attrs) => '<button type="button" class="cc-pillar-r" ' + attrs + '><span>' + esc(t(label)) + '</span>' + (n == null ? icon('open') : '<b>' + n0(n) + '</b>') + '</button>';
     let h = '<div class="cc-pillars">'
-      + pill3('reports', 'Reports & Dashboards', [prow('Real-time insights', null, 'data-tab="overview"'), prow('Department reports', null, 'data-tab="' + ((depts()[0] || {}).key || 'overview') + '"'), prow('Executive dashboard', null, 'data-tab="' + (isCEO() ? 'insights' : 'overview') + '"')].concat(isCEO() ? [prow('Report library', null, 'data-tab="reports"')] : []))
+      + pill3('fin', 'Financial Comments', [prow('Profitability', fg('Profitability'), 'data-sig-kind="Financial Comment"'), prow('Growth', fg('Growth'), 'data-sig-kind="Financial Comment"'), prow('Cash & balance sheet', fg('Cash & balance sheet'), 'data-sig-kind="Financial Comment"')])
       + pill3('alerts', 'Predictive Alerts', [prow('Risks', cnt('Risk'), 'data-sig-kind="Risk"'), prow('Opportunities', cnt('Opportunity'), 'data-sig-kind="Opportunity"'), prow('Anomalies', cnt('Anomaly'), 'data-sig-kind="Anomaly"')])
       + pill3('recs', 'Recommendations', [prow('Action suggestions', rg('Action suggestions'), 'data-sig-kind="Recommendation"'), prow('Process improvements', rg('Process improvements'), 'data-sig-kind="Recommendation"'), prow('Cost optimisation', rg('Cost optimisation'), 'data-sig-kind="Recommendation"')])
-      + pill3('fin', 'Financial Comments', [prow('Profitability', fg('Profitability'), 'data-sig-kind="Financial Comment"'), prow('Growth', fg('Growth'), 'data-sig-kind="Financial Comment"'), prow('Cash & balance sheet', fg('Cash & balance sheet'), 'data-sig-kind="Financial Comment"')])
       + '</div>';
     const pool = all.filter(s => (SG.handled ? !sigOpen(s) : sigOpen(s)) && (!SG.kind || s.kind === SG.kind) && (!SG.dept || s.department === SG.dept));
     const deptsIn = [...new Set(all.filter(sigOpen).map(s => s.department).filter(Boolean))];

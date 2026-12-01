@@ -309,12 +309,12 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     const g = await open({ width: 1440, height: 1000 }, { roles: ['CEO'] }); await g.idle();
     await g.$('.cc-tabs [data-tab=signals]').click(); await g.idle();
     let tx = await g.$('.cc-view').innerText();
-    assert.match(tx, /Reports & Dashboards[\s\S]*Predictive Alerts[\s\S]*Risks\s*2[\s\S]*Opportunities\s*1[\s\S]*Anomalies\s*1[\s\S]*Recommendations[\s\S]*Action suggestions\s*1[\s\S]*Cost optimisation\s*1/);
+    assert.doesNotMatch(tx, /Reports & Dashboards/); assert.match(tx, /Financial Comments[\s\S]*Predictive Alerts[\s\S]*Risks\s*2[\s\S]*Opportunities\s*1[\s\S]*Anomalies\s*1[\s\S]*Recommendations[\s\S]*Action suggestions\s*1[\s\S]*Cost optimisation\s*1/);
     assert.equal(await g.$('.cc-sig').count(), 7); assert.match(tx, /1 rules could not run: slow_stock/); ok('signals: pillars with counts, 7 open signals, failed rule named');
-    assert.match(tx, /Recommendations[\s\S]*Financial Comments\s*Profitability\s*0\s*Growth\s*0\s*Cash & balance sheet\s*1/); assert.match(tx, /Financial comments\s*1/);
+    assert.match(tx, /^Financial Comments\s*Profitability\s*0\s*Growth\s*0\s*Cash & balance sheet\s*1/); assert.equal(await g.$('.cc-pillar').count(), 3); assert.match(tx, /Financial comments\s*1/);
     await g.$('.cc-pillar-r[data-sig-kind="Financial Comment"]').first().click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); assert.equal(await g.$('.cc-sig.k-financial-comment').count(), 1);
     assert.match(await g.$('.cc-sig').first().innerText(), /FINANCIAL COMMENT[\s\S]*BSS: customers take 102 days to pay/i); assert.equal(await g.$('.cc-sig [data-sig-assign=s8]').count(), 1); assert.equal(await g.$('.cc-sig [data-sig-justify=s8]').count(), 1);
-    await g.$('.cc-chips [data-sig-kind=""]').click(); await g.idle(); ok('Financial Comments: fourth pillar beside Recommendations, own chip and colour, Assign and Justify');
+    await g.$('.cc-chips [data-sig-kind=""]').click(); await g.idle(); ok('Financial Comments: first card, in place of Reports & Dashboards; own chip and colour, Assign and Justify');
     await g.$('.cc-pillar-r[data-sig-kind=Risk]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 2); assert.match(await g.$('.cc-sig').first().innerText(), /Gulf Steel[\s\S]*Why:[\s\S]*Suggested: Do something/);
     await g.$('[data-sig-dept]').selectOption('operations'); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); await g.$('[data-sig-dept]').selectOption(''); ok('filters: kind from the pillar, department select');
     await g.$('.cc-sig [data-sig-set="s1|Actioned"]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); assert.ok(g.log.some(x => x[0] === 'signals' && x[1] === 'set_status' && x[2] === 's1' && x[3] === 'Actioned'));
