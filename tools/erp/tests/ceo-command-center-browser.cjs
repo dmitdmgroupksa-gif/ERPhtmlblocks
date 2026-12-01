@@ -34,6 +34,18 @@ function SIGNALS(action) {
     S('s5', 'Recommendation', 'collection_calls', 'finance', 80, 'Collection calls this week'), S('s6', 'Recommendation', 'supplier_price_gap', 'procurement', 40, 'Pipe bought above best price'),
     S('s7', 'Risk', 'supplier_delay', 'procurement', 50, 'Old handled risk', 'Actioned')] };
 }
+/* synthetic ceo_production payload (shape of the live script) */
+function PRODUCTION(q) {
+  const M = (month, ach, done, pend, late, scrap, short) => ({ month, from: month + '-01', to: month + '-28', target_source: 'work_orders', achievement: ach, completed: done, pending: pend, overdue: late,
+    rejections: { orders: 1, qty: 4 }, scrap: { entries: 3, qty: 120, value: scrap }, downtime_hours: null, shortages: short });
+  const items = Array.from({ length: 30 }, (_, i) => ({ item: 'IT' + i, item_name: 'Ledger ' + i, uom: i % 2 ? 'Kg' : 'PCS', target: 1000 - i, actual: 900 - i, variance: -100, pct: 90, cmp_pct: i ? 80 : null }));
+  items[0] = { item: '11000110', item_name: 'DM - Spigot With Double Hole', uom: 'PCS', target: 42000, actual: 40000, variance: -2000, pct: 95.2, cmp_pct: null };
+  const W = (wo, resp, name, issue, status, late, as) => ({ wo, item: '13000262', item_name: 'HDG Pipe 48.3 X 3.20MM', qty: 100, produced: 50, pending: 50, uom: 'PCS', status, location: '28 DM FACTORY - DMG', due: '2026-01-31', start: '2026-01-31',
+    days_late: late, responsible: resp, responsible_name: name, issue, short_items: issue === 'Material shortage' ? ['RM-1', 'RM-2'] : [], assignments: as || [] });
+  return { asof: '2026-11-17', company: q.get('company') || '', location: q.get('location') || '', item_group: q.get('item_group') || '', report: M(q.get('month'), 88.6, 119, 8, 7, 14556.51, 8), compare: M(q.get('compare'), 88.7, 87, 6, 5, 18908.75, 6),
+    items, items_total: 30, overdue: [W('WO-1', 'sara@example.com', 'Sara Omar', 'Material shortage', 'In Process', 304), W('WO-2', 's.c2@vendor.com', 'Saniya Banu', 'Not started', 'Not Started', 20, [{ type: 'assign', to: 'Ali Hassan', user: 'ali@example.com', on: '2026-11-30 10:00', by: 'ceo@example.com', note: '' }])],
+    overdue_more: false, downtime_recorded: false, locations: ['28 DM FACTORY - DMG', '31 DM STORE - DMG'], item_groups: ['Scaffolding', 'Formwork'] };
+}
 /* synthetic Reports tab previews (shape of ceo_report_sparks): 12 months, the last one still running */
 const SPK_M = ['2025-12', '2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'];
 const SPARKS = { asof: '2026-11-30', errors: {}, series: {
@@ -67,7 +79,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
         return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: names.map(n => ({ name: n, leave_approver: 'ceo@example.com', leave_approver_name: 'CEO' })) }) });
       }
       if (m === 'frappe.client.get_list') return r.fulfill({ status: 200, contentType: 'application/json', body: '{"message":[]}' });
-      page.writes.push([m, q.get('action') || q.get('content')]); r.fulfill({ status: 200, contentType: 'application/json', body: '{"message":{}}' });
+      page.writes.push([m, q.get('action') || q.get('content'), q.get('doctype'), q.get('name'), q.get('assign_to'), q.get('description')]); r.fulfill({ status: 200, contentType: 'application/json', body: '{"message":{}}' });
     });
     await page.route('**/api/method/ceo_command_center_api', async r => {
       const q = new URLSearchParams(r.request().postData()), a = q.get('action'); log.push([a, q.get('company'), q.get('from_date'), q.get('to_date'), q.get('window'), q.get('department'), q.get('page_size'), q.get('q')]);
@@ -91,6 +103,8 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
       const b = q.postDataBuffer() || Buffer.alloc(0); log.push(['upload', q.headers()['content-type'], b.length, decodeURIComponent(q.headers()['x-file-name'] || ''), b.slice(1, 4).toString()]);
       r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ file: { id: 'file-1' } }) }); });
+    await page.route('**/api/method/ceo_production', r => { const q = new URLSearchParams(r.request().postData()); log.push(['production', q.get('month'), q.get('compare'), q.get('location'), q.get('item_group'), q.get('company')]);
+      r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: PRODUCTION(q) }) }); });
     await page.route('**/api/method/ceo_report_sparks', r => { log.push(['sparks']); if (opts.sparksFail) return r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: SPARKS }) }); });
     await page.route('**/api/method/ceo_management_insights', r => { log.push(['insights']); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: INSIGHTS }) }); });
     await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
@@ -306,7 +320,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     await g.$('[data-sig-refresh]').click(); await g.idle(); assert.ok(g.log.some(x => x[0] === 'signals' && x[1] === 'refresh')); assert.doesNotMatch(await g.$('.cc-view').innerText(), /could not run/); ok('recalculate calls refresh and shows the new run');
     /* assign: Risk, Opportunity and Anomaly cards only; picture + note go to the chosen employee through Durar Messenger */
     await g.$('[data-sig-handled]').click(); await g.idle(); await g.$('.cc-chips [data-sig-kind=""]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 6);
-    assert.equal(await g.$('.cc-sig.k-recommendation [data-sig-assign]').count(), 0); assert.equal(await g.$('[data-sig-assign]').count(), 4); ok('assign: offered on open risks, opportunities and anomalies, not on recommendations');
+    assert.equal(await g.$('.cc-sig.k-recommendation [data-sig-assign]').count(), 2); assert.equal(await g.$('.cc-sig.k-recommendation [data-sig-justify]').count(), 2); assert.equal(await g.$('[data-sig-assign]').count(), 6); ok('assign and justify: on every open signal, recommendations included');
     await g.$('[data-sig-assign=s3]').click(); await g.page.waitForTimeout(400);
     assert.ok(await g.$('.sa-modal').isVisible()); assert.ok(await g.$('.sa-modal [data-sa-send]').isDisabled());
     const pic = await g.$('.sa-pic').evaluate(i => ({ w: i.naturalWidth, h: i.naturalHeight })); assert.equal(pic.w, 1200); assert.ok(pic.h > 600 && pic.h < 2400, 'picture height ' + pic.h);
@@ -323,7 +337,8 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     assert.equal(direct.user, 'sara@example.com'); assert.equal(up[1], 'image/png'); assert.equal(up[4], 'PNG'); assert.ok(up[2] > 5000); assert.match(up[3], /^Opportunity - Najd Builders/);
     assert.equal(sent.conversationId, 'conv-sara'); assert.equal(sent.fileId, 'file-1'); assert.match(sent.clientId, /^[A-Za-z0-9_-]{8,64}$/);
     assert.match(sent.body, /^Call them today, please\.\n\nAssigned to you by CEO · Opportunity: Najd Builders: no order for 120 days\nPlease follow up and update me\.\nOpen in ERP: http:\/\/cc\.test\/app\/customer\/CUST-s3$/);
-    assert.match(await g.$('.sa-ok').innerText(), /Sent to Sara Omar in Durar Messenger/); ok('send: direct chat with the employee, PNG uploaded, one message with the picture and the note as its caption');
+    assert.match(await g.$('.sa-ok').innerText(), /Sent to Sara Omar in Durar Messenger\. Added to their ToDo list\./);
+    const todo = g.page.writes.find(w => w[0] === 'frappe.desk.form.assign_to.add'); assert.deepEqual(todo.slice(2, 5), ['CEO Signal', 's3', '["sara@example.com"]']); assert.match(todo[5], /Call them today[\s\S]*Assigned to you by CEO/); ok('send: direct chat with the employee, PNG uploaded, one message with the picture and the note as its caption; added to their ERP ToDo');
     await g.page.waitForTimeout(150); assert.ok(g.page.writes.some(w => w[0] === 'frappe.desk.form.utils.add_comment' && /Assigned to Sara Omar \(sara@example.com\) in Durar Messenger: Call them today/.test(w[1]))); ok('assignment recorded as a comment on the CEO Signal');
     await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); assert.equal(await g.$('.sa-modal').count(), 0);
     assert.match(await g.$('.cc-sig.k-opportunity').innerText(), /Assigned to Sara Omar · 20\d\d-\d\d-\d\d \d\d:\d\d — “?Call them today, please\.”?/); ok('after Done the card shows who it was assigned to, when, and the note');
@@ -333,6 +348,13 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     assert.match(await g.$('.sa-modal [role=alert]').innerText(), /Could not send: Messenger is unavailable/); assert.equal(g.log.filter(x => x[1] === 'messages.send').length, 1);
     g.page.msgrFail = null; await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor(); assert.equal(g.log.filter(x => x[1] === 'messages.send').length, 2); ok('a failed send shows the reason, keeps the popup and can be retried; directory loaded once');
     await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle();
+    assert.equal(await g.$('[data-sig-justify]').count(), 6); const todos = g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').length;
+    await g.$('[data-sig-justify=s4]').click(); await g.page.waitForTimeout(300); assert.match(await g.$('.sa-modal h3').innerText(), /Request justification/); assert.match(await g.$('.sa-modal').innerText(), /Nothing is added to their ToDo list/);
+    await g.$('.sa-p[data-sa-user="ali@example.com"]').click(); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
+    assert.match(g.log.filter(x => x[1] === 'messages.send').pop()[2].body, /^Justification requested by CEO · Anomaly: Supplier bill entered twice\nPlease reply with the reason for this and what you will do about it\./);
+    assert.doesNotMatch(await g.$('.sa-ok').innerText(), /ToDo/); await g.page.waitForTimeout(150); assert.equal(g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').length, todos);
+    assert.ok(g.page.writes.some(w => w[0] === 'frappe.desk.form.utils.add_comment' && /Justification requested from Ali Hassan/.test(w[1]))); await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle();
+    assert.match(await g.$('.cc-sig.k-anomaly').innerText(), /Justification requested from Ali Hassan/); ok('Justify beside Assign: asks for a justification, no ToDo, shown on the card');
     await g.$('[data-sig-assign=s2]').click(); await g.page.waitForTimeout(200); await g.page.keyboard.press('Escape'); await g.page.waitForTimeout(100); assert.equal(await g.$('.sa-modal').count(), 0); ok('Escape closes the popup without sending');
     assert.ok(await g.noOverflow()); await shot(g.page, 'signals-1440'); assert.deepEqual(g.errors, []); await g.ctx.close();
     const v = await open({ width: 390, height: 900 }, { roles: ['CEO Command Center Viewer'] }); await v.idle(); await v.$('.cc-tabs [data-tab=signals]').click(); await v.idle();
@@ -343,10 +365,44 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     const f = await open({ width: 1440, height: 900 }, { signalsFail: true }); await f.idle(); await f.$('.cc-tabs [data-tab=signals]').click(); await f.page.waitForTimeout(1500);
     assert.match(await f.$('.cc-state').first().innerText(), /restricted to the CEO's team/); await f.ctx.close(); ok('signals refused: the server message is shown');
   }
+  /* Production tab (CEO): months, KPIs, target vs actual, exceptions, overdue work orders with Assign / Request justification */
+  {
+    const g = await open({ width: 1440, height: 1000 }, { roles: ['CEO'] }); await g.idle();
+    assert.deepEqual(await g.$('.cc-tabs [role=tab]').evaluateAll(b => b.map(x => x.dataset.tab).slice(3, 6)), ['insights', 'production', 'reports']); ok('production: tab sits between Management Insights and Reports');
+    await g.$('.cc-tabs [data-tab=production]').click(); await g.idle();
+    const call = g.log.filter(x => x[0] === 'production'); assert.deepEqual(call[call.length - 1].slice(1, 5), ['2026-10', '2026-09', '', '']);
+    let tx = await g.$('.cc-view').innerText();
+    assert.match(tx, /Target achievement · Oct 2026\s*88\.6%\s*vs Sep 2026: 88\.7%/); assert.match(tx, /Completed work orders\s*119\s*vs Sep 2026: 87/); assert.match(tx, /Overdue work orders\s*7/);
+    assert.match(tx, /DM - Spigot With Double Hole[\s\S]*PCS[\s\S]*42,000[\s\S]*40,000[\s\S]*-2,000[\s\S]*95\.2%/); assert.match(tx, /no Manufacturing Production Target is entered/);
+    assert.match(tx, /Downtime\s*Not recorded/); assert.match(tx, /Material shortages\s*8/); ok('production: KPIs against the comparison month, target vs actual by item, exceptions (downtime labelled, not zero)');
+    assert.equal(await g.$('.cc-ins table').nth(0).locator('tbody tr').count(), 25); await g.$('[data-pr-all]').click(); await g.idle(); assert.equal(await g.$('.cc-ins table').nth(0).locator('tbody tr').count(), 30); ok('items: first 25, Show all lists every item');
+    assert.match(tx, /WO-1[\s\S]*HDG Pipe[\s\S]*50[\s\S]*2026-01-31\s*304 days late[\s\S]*Sara Omar[\s\S]*Material shortage RM-1, RM-2[\s\S]*In Process/); assert.match(tx, /WO-2[\s\S]*Assigned to Ali Hassan · 2026-11-30 10:00/); ok('overdue work orders: due date with days late, responsible person, issue, earlier assignment');
+    await g.$('[data-pr=location]').selectOption('31 DM STORE - DMG'); await g.idle(); let last = g.log.filter(x => x[0] === 'production').pop(); assert.equal(last[3], '31 DM STORE - DMG');
+    await g.$('[data-pr=month]').selectOption('2026-11'); await g.idle(); await g.$('[data-pr=compare]').selectOption('2026-09'); await g.idle(); last = g.log.filter(x => x[0] === 'production').pop(); assert.deepEqual(last.slice(1, 4), ['2026-11', '2026-09', '31 DM STORE - DMG']);
+    assert.match(await g.$('.cc-view').innerText(), /vs Sep 2026/); ok('filters reload with the chosen location and comparison month');
+    await g.$('[data-wo-justify="WO-1"]').click(); await g.page.waitForTimeout(400);
+    assert.match(await g.$('.sa-modal h3').innerText(), /Request justification/); assert.equal(await g.$('.sa-p[aria-selected=true]').getAttribute('data-sa-user'), 'sara@example.com'); assert.ok(!(await g.$('[data-sa-send]').isDisabled()));
+    const pic = await g.$('.sa-pic').evaluate(i => i.naturalWidth); assert.equal(pic, 1200); ok('request justification: picture of the work order, responsible person chosen');
+    await g.$('[data-sa-note]').fill('Why is this still open?'); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
+    const sent = g.log.filter(x => x[1] === 'messages.send').pop()[2];
+    assert.match(sent.body, /^Why is this still open\?\n\nJustification requested by CEO · Work order WO-1 \(HDG Pipe 48\.3 X 3\.20MM\): pending 50 PCS, 304 days late\nPlease reply with the reason for the delay and the new completion date\.\nOpen in ERP: http:\/\/cc\.test\/app\/work-order\/WO-1$/);
+    assert.match(g.log.find(x => x[0] === 'upload' && /WO-1/.test(x[3]))[3], /^WO-1 - HDG Pipe/);
+    await g.page.waitForTimeout(150); assert.ok(!g.page.writes.some(w => w[0] === 'frappe.desk.form.assign_to.add' && w[2] === 'Work Order')); assert.ok(g.page.writes.some(w => w[0] === 'frappe.desk.form.utils.add_comment' && /Justification requested from Sara Omar \(sara@example.com\) in Durar Messenger: Why is this still open/.test(w[1])));
+    await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); assert.match(await g.$('.cc-view').innerText(), /WO-1[\s\S]*Justification requested from Sara Omar/); ok('justification sent: message asks for reason and new date, comment on the Work Order, shown in the Sent column');
+    await g.$('[data-wo-justify="WO-2"]').click(); await g.page.waitForTimeout(300);
+    assert.equal(await g.$('.sa-p[aria-selected=true]').count(), 0); assert.ok(await g.$('[data-sa-send]').isDisabled()); assert.match(await g.$('.sa-modal').innerText(), /Saniya Banu is not in Durar Messenger/);
+    await g.page.keyboard.press('Escape'); await g.idle(); ok('responsible person without Messenger: nobody pre-chosen, the popup says why');
+    await g.$('[data-wo-assign="WO-2"]').click(); await g.page.waitForTimeout(300); assert.match(await g.$('.sa-modal h3').innerText(), /Assign to an employee/); assert.equal(await g.$('.sa-p[aria-selected=true]').count(), 0);
+    await g.$('.sa-p[data-sa-user="ali@example.com"]').click(); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
+    assert.match(g.log.filter(x => x[1] === 'messages.send').pop()[2].body, /^Assigned to you by CEO · Work order WO-2/); await g.page.waitForTimeout(150); assert.deepEqual(g.page.writes.find(w => w[0] === 'frappe.desk.form.assign_to.add' && w[2] === 'Work Order').slice(2, 5), ['Work Order', 'WO-2', '["ali@example.com"]']); await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); assert.match(await g.$('.cc-view').innerText(), /WO-2[\s\S]*Ali Hassan[\s\S]*Not started/); ok('assign a work order: ToDo added, the assignee becomes the responsible person');
+    assert.ok(await g.noOverflow()); await shot(g.page, 'production-1440'); assert.deepEqual(g.errors, []); await g.ctx.close();
+    const n = await open({ width: 390, height: 900 }, { roles: ['CEO'] }); await n.idle(); await n.$('.cc-tabs [data-tab=production]').click(); await n.idle();
+    assert.ok(await n.noOverflow()); await shot(n.page, 'production-390'); await n.ctx.close(); ok('production: no overflow at 390px');
+  }
   /* Management Insights + Reports: CEO role only */
   {
     const a = await open({ width: 1440, height: 1000 }); await a.idle();
-    assert.equal(await a.$('.cc-tabs [data-tab=insights]').count(), 0); assert.equal(await a.$('.cc-tabs [data-tab=reports]').count(), 0);
+    assert.equal(await a.$('.cc-tabs [data-tab=insights]').count(), 0); assert.equal(await a.$('.cc-tabs [data-tab=production]').count(), 0); assert.ok(!a.log.some(x => x[0] === 'production')); assert.equal(await a.$('.cc-tabs [data-tab=reports]').count(), 0);
     assert.ok(!a.log.some(x => x[0] === 'insights')); await a.ctx.close(); ok('without the CEO role: no Management Insights / Reports tabs and the insights API is never called');
     const c = await open({ width: 1440, height: 1000 }, { roles: ['CEO'] }); await c.idle();
     await c.$('.cc-tabs [data-tab=insights]').click(); await c.idle(); const tx = await c.$('.cc-view').innerText();

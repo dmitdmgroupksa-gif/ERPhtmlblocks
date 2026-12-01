@@ -26,7 +26,7 @@
   /* department workspaces (parents) in the order the CEO reads them; sig = department key used by CEO signals */
   const DEPTS = [['Leadership & Corporate', ''], ['Sales & CRM', 'sales'], ['Finance & Credit Control', 'finance'], ['Procurement & Supply Chain', 'procurement'],
     ['Operations & Logistics', 'operations'], ['HR & Administration', 'people'], ['Technical & Projects', 'projects'], ['Legal & Documentation', 'legal'], ['IT & Digital System', 'it']];
-  const QUICK = [['CEO Command Centre v2', 'Command Centre'], ['CEO Command Centre v2', 'Signals', '?tab=signals'], ['CEO Command Centre v2', 'Approvals', '?tab=approvals'], ['DMCC Dashboard', 'DMCC system'], ['CEO Agent', 'CEO Agent']];
+  const QUICK = [['CEO Command Centre v2', 'Command Centre'], ['CEO Command Centre v2', 'Signals', '?tab=signals'], ['CEO Command Centre v2', 'Approvals', '?tab=approvals'], ['DMCC Dashboard', 'DMCC system'], ['CEO Agent', 'CEO Agent'], ['Air Tickets', 'Air Tickets']];
   const SKIP = /backup|\btest\b|^company /i;
   const S = { q: '', cards: null, cardsErr: '', sig: null, fav: [], recent: [] };
   try { S.fav = JSON.parse(localStorage.getItem('nv-fav') || '[]'); S.recent = JSON.parse(localStorage.getItem('nv-recent') || '[]'); } catch (e) { /* optional */ }
