@@ -220,7 +220,7 @@
   /* Management Insights and Reports (CEO and Finance Manager): the tabs are shown to those roles, and ceo_management_insights checks the
      role again on the server. Reports is a static list of ERP reports; each report keeps its own ERP role permissions. */
   const isCEO = () => ((window.frappe && frappe.user_roles) || []).some(r => r === 'CEO' || r === 'Finance Manager');
-  const EXTRA_TABS = () => (isCEO() ? [['insights', 'Management Insights'], ['production', 'Production'], ['reports', 'Reports']] : []);
+  const EXTRA_TABS = () => (isCEO() ? [['insights', 'Management Insights'], ['fin', 'Finance Dashboard'], ['reports', 'Reports']] : []);
   const REPORT_LINKS = [["Management reports", "Report", "Monthly Sales Report - Individual"], ["Management reports", "Report", "Customer Payment History"], ["Management reports", "Report", "Brand wise Target"], ["Management reports", "DocType", "Weekly Sales Report"], ["Management reports", "DocType", "Sales person weekly collection - Invoice wise"], ["Management reports", "Report", "PO Analysis Report - SYSS"], ["Management reports", "Report", "Approvals Report"], ["Management reports", "Report", "CR Expiry Report"], ["Management reports", "Report", "Inventory Replenishment Report 2026"], ["Management reports", "Report", "Submittals Report"], ["Management reports", "Report", "Facility Rent Expiry Report"], ["Sales, targets & collections", "Dashboard", "Collection Analysis Dashboard"], ["Sales, targets & collections", "Report", "ERP Employees Activity Reports copy"], ["Sales, targets & collections", "Report", "Daily Visits Task Report"], ["Sales, targets & collections", "Report", "DM sales Reports All Locations % Wise"], ["Sales, targets & collections", "Report", "Salesperson Attendance Today"], ["Sales, targets & collections", "Dashboard", "Department Wise Revenue breakdown"], ["Sales, targets & collections", "Report", "Sales Report - Department wise"], ["Sales, targets & collections", "Report", "Sales Report - Department wise Dated"], ["Sales, targets & collections", "Report", "Sales Vs Target VS Collection Analysis Manual Date"], ["Sales, targets & collections", "Report", "DM Sales Report - Monthlyyy"], ["Sales, targets & collections", "Report", "DM - Outstanding - As Per Submitted Days and Payment Terms - Due Date"], ["Sales, targets & collections", "Report", "Sales Vs Target VS Collection Analysis"], ["Sales, targets & collections", "Report", "DM - Outstanding - As Per Submitted Days and Payment Terms - Posting Date"], ["Sales, targets & collections", "Report", "DM Sales Report - Month Wise"], ["Sales, targets & collections", "Report", "Weekly Collection Invoice Summary Report"]];
   /* Report card previews: one small series per card (server script ceo_report_sparks). The links still work if it fails. */
   const REPORT_SPARK = { 'Monthly Sales Report - Individual': 'sales_m', 'Customer Payment History': 'receipts_w', 'Brand wise Target': 'target_m', 'Weekly Sales Report': 'sales_w',
@@ -243,7 +243,7 @@
     if (action === 'reports') return reportSparks();
     if (action === 'signals') return signalsLoad(false);
     const body = new URLSearchParams(Object.assign({ action, company: S.company || '', window: String(S.window), from_date: S.from, to_date: S.to }, args || {}));
-    const res = await fetch('/api/method/' + (action === 'insights' ? 'ceo_management_insights' : action === 'production' ? 'ceo_production' : API), { method: 'POST', body, credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
+    const res = await fetch('/api/method/' + (action === 'insights' ? 'ceo_management_insights' : action === 'fin' ? 'ceo_finance' : API), { method: 'POST', body, credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
     let data = null;
     try { data = await res.json(); } catch (e) { /* non-JSON */ }
     if (!res.ok || !data || !data.message) {
@@ -356,8 +356,8 @@
   function view(tab) {
     if (tab === 'overview') return { action: 'overview', args: {}, get: () => S.overview, set: d => { S.overview = d; } };
     if (tab === 'approvals') return { action: 'approvals', args: {}, get: () => S.appr, set: d => { S.appr = d; AP.sel.clear(); AP.detail = {}; } };
-    if (tab === 'production') { const sig = prSig(); return { action: 'production', args: { month: PR.month, compare: PR.compare, location: PR.location, item_group: PR.group }, extra: sig,
-      get: () => (S.production && S.production._sig === sig ? S.production : null), set: d => { if (prSig() === sig) { d._sig = sig; S.production = d; } } }; }
+    if (tab === 'fin') { const sig = fxSig(); return { action: 'fin', args: { month: FX.month, compare: FX.compare, cost_center: FX.cc }, extra: sig,
+      get: () => (S.fin && S.fin._sig === sig ? S.fin : null), set: d => { if (fxSig() === sig) { d._sig = sig; S.fin = d; } } }; }
     if (tab === 'insights' || tab === 'reports' || tab === 'signals') return { action: tab, args: {}, get: () => S[tab], set: d => { S[tab] = d; } };
     return { action: 'department', args: { department: tab }, get: () => S.dept[tab], set: d => { S.dept[tab] = d; } };
   }
@@ -465,7 +465,7 @@
   }
 
   /* ───────── Toolbar: title · decisions · period · filters · refresh · language ───────── */
-  const curData = () => (S.tab === 'production' ? view('production').get() : S.tab === 'overview' ? S.overview : S.tab === 'approvals' ? S.appr : S.tab === 'insights' || S.tab === 'reports' || S.tab === 'signals' ? S[S.tab] : S.dept[S.tab]);
+  const curData = () => (S.tab === 'fin' ? view('fin').get() : S.tab === 'overview' ? S.overview : S.tab === 'approvals' ? S.appr : S.tab === 'insights' || S.tab === 'reports' || S.tab === 'signals' ? S[S.tab] : S.dept[S.tab]);
   function decisionsCount() { return S.appr && S.appr._key === key() ? apItems().length : null; }
   function statusLine() {
     const d = curData();
@@ -761,11 +761,13 @@
     'No employee matches': 'لا يوجد موظف مطابق', 'Could not load employees:': 'تعذر تحميل الموظفين:', 'Could not send:': 'تعذر الإرسال:', 'Sent to': 'أُرسل إلى',
     'in Durar Messenger.': 'في مراسلة درر.', 'Sent from your own Durar Messenger account as a picture of this signal, with your note below it.': 'يُرسل من حسابك في مراسلة درر كصورة لهذا المؤشر، وملاحظتك أسفلها.',
     'Assigned to you by': 'أسنده إليك', 'Please follow up and update me.': 'يرجى المتابعة وإبلاغي بالمستجدات.', 'Open in ERP': 'فتح في النظام', 'Upload failed.': 'فشل الرفع.',
-    'Suggested action': 'الإجراء المقترح', 'Assigned to': 'أُسند إلى', 'earlier': 'سابقة', 'You are signed in as': 'أنت مسجل الدخول باسم',
+    'Suggested action': 'الإجراء المقترح', 'Request justification': 'طلب تبرير', 'Justify': 'تبرير', 'Justification requested from': 'طُلب التبرير من', 'Justification requested by': 'طلب التبرير',
+    'Message (optional)': 'الرسالة (اختيارية)', 'Added to their ToDo list.': 'وأُضيف إلى قائمة مهامه.', 'The message was sent, but the ToDo could not be added:': 'أُرسلت الرسالة، لكن تعذرت إضافة المهمة:',
+    'It is also added to their ERP ToDo list.': 'ويُضاف أيضًا إلى قائمة مهامه في النظام.', 'Please reply with the reason for this and what you will do about it.': 'يرجى الرد بالسبب وما ستفعله حياله.', 'Assigned to': 'أُسند إلى', 'earlier': 'سابقة', 'You are signed in as': 'أنت مسجل الدخول باسم',
     'which is not linked to an active Employee in ERP. Messages are sent from the signed-in account: sign in as info@dmgroupksa.com (the CEO) to assign, or link this user to an Employee record.': 'وهو غير مرتبط بموظف نشط في النظام. تُرسل الرسائل من الحساب المسجل: سجّل الدخول باسم info@dmgroupksa.com (الرئيس التنفيذي) للإسناد، أو اربط هذا المستخدم بسجل موظف.', 'First seen': 'أول ظهور', 'Score': 'الدرجة', 'Picture that will be sent': 'الصورة التي سترسل' });
   const SIG_ASSIGNABLE = ['Risk', 'Opportunity', 'Anomaly', 'Recommendation'];
   const SA = { open: null, q: '', user: '', note: '', busy: false, done: '', error: '', people: null, loadErr: '', png: '', blob: null, clientId: '' };
-  const SIG_INK = { 'overdue work order': ['#c0392b', '#a8321f'], risk: ['#c0392b', '#a8321f'], opportunity: ['#18794e', '#17714a'], anomaly: ['#b7791f', '#7d5200'], recommendation: ['#2b4fc1', '#1d3a9f'] };
+  const SIG_INK = { risk: ['#c0392b', '#a8321f'], opportunity: ['#18794e', '#17714a'], anomaly: ['#b7791f', '#7d5200'], recommendation: ['#2b4fc1', '#1d3a9f'] };
   const msgr = (operation, data) => post('durar_messenger', { operation, data: JSON.stringify(data || {}) });
   /* The signal card drawn on a canvas (light theme, whatever the ERP theme), so the employee sees what the CEO saw. */
   function sigPicture(s) {
@@ -820,7 +822,7 @@
     section('Suggested action', (s.action_hint || '') + (s.owner_hint ? '\n' + t('Who') + ': ' + s.owner_hint : ''), 8);
     /* footer */
     y += 22; x.fillStyle = '#dde2e9'; x.fillRect(L, y, w, 1); y += 30;
-    const left = s.foot || [s.first_seen ? t('First seen') + ' ' + String(s.first_seen).slice(0, 10) : '', s.subject_doctype && s.subject_name ? s.subject_doctype + ': ' + s.subject_name : ''].filter(Boolean).join('  ·  ');
+    const left = [s.first_seen ? t('First seen') + ' ' + String(s.first_seen).slice(0, 10) : '', s.subject_doctype && s.subject_name ? s.subject_doctype + ': ' + s.subject_name : ''].filter(Boolean).join('  ·  ');
     set(14, 400, '#5f6d82'); for (const l of lines(left, w, 2)) { put(l, X, y); y += 22; }
     set(14, 600, '#0f2147'); put(lines('DM Group · ' + t('CEO Command Centre') + ' · ' + today(), w, 1)[0], X, y + 4);
     const H = y + 44;
@@ -834,29 +836,19 @@
     out.getContext('2d').drawImage(c, 0, 0, W * P, H * P, 0, 0, W * P, H * P);
     return out;
   }
-  /* What the popup sends: a signal (Signals tab) or an overdue work order (Production tab), as one shape. */
+  /* What the popup sends: the signal, with what the message and the record on it need. */
   function saSubject() {
     if (!SA.open) return null;
-    if (SA.src === 'wo') { const w = ((S.production && S.production.overdue) || []).find(x => x.wo === SA.open); return w ? woSubject(w) : null; }
     const s = ((S.signals && S.signals.signals) || []).find(x => x.name === SA.open); if (!s) return null;
     return { card: s, holder: s, doctype: 'CEO Signal', name: s.name, head: t(s.kind) + ' · ' + s.title, file: (s.kind || 'Signal') + ' - ' + s.title, line: t(s.kind) + ': ' + s.title,
-      link: s.subject_doctype && s.subject_name ? [s.subject_doctype, s.subject_name] : null, what: 'signal' };
+      link: s.subject_doctype && s.subject_name ? [s.subject_doctype, s.subject_name] : null };
   }
-  function woSubject(w) {
-    const late = w.days_late != null ? ', ' + n0(w.days_late) + ' ' + t('days late') : '';
-    const card = { kind: 'Overdue work order', score: null, title: w.wo + ' · ' + w.item_name,
-      explanation: t('Pending') + ' ' + n0(w.pending) + ' ' + t('of') + ' ' + n0(w.qty) + ' ' + w.uom + '. ' + t('Due') + ' ' + w.due + late + '. ' + t('Status') + ': ' + t(w.status) + '. ' + t('Location') + ': ' + w.location + '.',
-      action_hint: t(w.issue) + ((w.short_items || []).length ? ': ' + w.short_items.join(', ') : ''), owner_hint: w.responsible_name, department: '', rule: '',
-      foot: t('Planned start') + ' ' + w.start + '  ·  ' + t('Finished item') + ': ' + w.item };
-    return { card, holder: w, doctype: 'Work Order', name: w.wo, head: t('Work order') + ' ' + w.wo + ' · ' + w.item_name, file: w.wo + ' - ' + w.item_name,
-      line: t('Work order') + ' ' + w.wo + ' (' + w.item_name + '): ' + t('pending') + ' ' + n0(w.pending) + ' ' + w.uom + late, link: ['Work Order', w.wo], what: 'wo' };
-  }
-  function saOpen(name, src, mode) {
-    SA.open = name; SA.src = src || 'sig'; SA.mode = mode || 'assign';
+  function saOpen(name, mode) {
+    SA.open = name; SA.mode = mode || 'assign';
     const sub = saSubject(); if (!sub) { SA.open = null; return; }
-    SA.todo = ''; SA.q = ''; SA.user = mode === 'justify' && sub.holder.responsible && sub.holder.responsible !== me() ? sub.holder.responsible : ''; SA.note = ''; SA.busy = false; SA.done = ''; SA.error = ''; SA.blob = null; SA.png = '';
+    SA.todo = ''; SA.q = ''; SA.user = ''; SA.note = ''; SA.busy = false; SA.done = ''; SA.error = ''; SA.blob = null; SA.png = '';
     SA.clientId = 'ceosig' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-    SA.returnFocus = (SA.src === 'wo' ? (SA.mode === 'justify' ? 'wojs:' : 'woas:') : (SA.mode === 'justify' ? 'sigjs:' : 'sigas:')) + name;
+    SA.returnFocus = (SA.mode === 'justify' ? 'sigjs:' : 'sigas:') + name;
     try { const cv = sigPicture(sub.card); SA.png = cv.toDataURL('image/png'); cv.toBlob(b => { if (SA.open === name) SA.blob = b; }, 'image/png'); } catch (e) { SA.error = e.message || String(e); }
     render(); setTimeout(() => focusFk('saq'), 0);
     if (!SA.people) {
@@ -890,15 +882,12 @@
         + (SA.busy ? ' disabled' : '') + '><span class="sa-av" aria-hidden="true">' + esc(ini) + '</span><span class="sa-pn"><b>' + esc(p.name) + '</b><small>' + esc([p.designation, p.department].filter(Boolean).join(' · ')) + '</small></span>' + (SA.user === p.user ? icon('check') : '') + '</button>';
     }).join('') + '<p class="muted sa-none"' + (SA.people.some(p => !q || saHay(p).includes(q)) ? ' hidden' : '') + '>' + t('No employee matches') + '</p></div>';
     const chosen = SA.people && SA.people.find(p => p.user === SA.user);
-    /* the responsible person is not in Messenger's directory (no active Employee): say so instead of silently choosing nobody */
-    const gone = justify && SA.people && sub.holder.responsible && !SA.people.some(p => p.user === sub.holder.responsible) && sub.holder.responsible !== me()
-      ? '<p class="cc-basis">' + esc(sub.holder.responsible_name || sub.holder.responsible) + ' ' + t('is not in Durar Messenger (no active Employee); choose who should answer.') + '</p>' : '';
     return '<div class="cc-backdrop ap-modal-bg"></div><div class="ap-modal sa-modal" role="dialog" aria-modal="true" aria-labelledby="sa-t">' + head + pic
-      + '<label class="ap-reason-box"><span>' + t('Employee') + (chosen ? ': <b>' + esc(chosen.name) + '</b>' : '') + '</span><input type="search" class="cc-input" data-sa-q data-fk="saq" autocomplete="off" placeholder="' + esc(t('Search name, department or designation')) + '" value="' + esc(SA.q) + '"' + (SA.busy ? ' disabled' : '') + '></label>' + people + gone
+      + '<label class="ap-reason-box"><span>' + t('Employee') + (chosen ? ': <b>' + esc(chosen.name) + '</b>' : '') + '</span><input type="search" class="cc-input" data-sa-q data-fk="saq" autocomplete="off" placeholder="' + esc(t('Search name, department or designation')) + '" value="' + esc(SA.q) + '"' + (SA.busy ? ' disabled' : '') + '></label>' + people
       + '<label class="ap-reason-box">' + t(justify ? 'Message (optional)' : 'Note (optional)') + '<textarea data-sa-note data-fk="sanote" rows="3" maxlength="1500"' + (SA.busy ? ' disabled' : '') + '>' + esc(SA.note) + '</textarea></label>'
       + (SA.error ? '<p class="cc-neg" role="alert">' + t('Could not send:') + ' ' + esc(SA.error) + '</p>' : '')
-      + '<p class="cc-basis">' + t(sub.what === 'wo' ? 'Sent from your own Durar Messenger account as a picture of this work order, with your note below it.' : 'Sent from your own Durar Messenger account as a picture of this signal, with your note below it.')
-      + ' ' + t(justify ? (sub.what === 'wo' ? 'It asks for the reason for the delay and the new completion date. Nothing is added to their ToDo list.' : 'It asks for the reason and what they will do. Nothing is added to their ToDo list.') : 'It is also added to their ERP ToDo list.') + '</p>'
+      + '<p class="cc-basis">' + t('Sent from your own Durar Messenger account as a picture of this signal, with your note below it.')
+      + ' ' + t(justify ? 'It asks for the reason and what they will do. Nothing is added to their ToDo list.' : 'It is also added to their ERP ToDo list.') + '</p>'
       + '<footer><button type="button" class="cc-btn" data-sa-close="1" data-fk="sacancel"' + (SA.busy ? ' disabled' : '') + '>' + t('Cancel') + '</button><button type="button" class="cc-btn primary" data-sa-send="1" data-fk="sasend"' + (SA.busy || !chosen || !SA.png ? ' disabled' : '') + '>' + t(SA.busy ? 'Sending…' : 'Send') + '</button></footer></div>';
   }
   function saFilter() {
@@ -910,7 +899,7 @@
     const who = (frappe.session && (frappe.session.user_fullname || frappe.session.user)) || '';
     const link = sub.link ? location.origin + anSlug(sub.link[0]) + '/' + encodeURIComponent(sub.link[1]) : '';
     const ask = SA.mode === 'justify'
-      ? [t('Justification requested by') + ' ' + who + ' · ' + sub.line, t(sub.what === 'wo' ? 'Please reply with the reason for the delay and the new completion date.' : 'Please reply with the reason for this and what you will do about it.')]
+      ? [t('Justification requested by') + ' ' + who + ' · ' + sub.line, t('Please reply with the reason for this and what you will do about it.')]
       : [t('Assigned to you by') + ' ' + who + ' · ' + sub.line, t('Please follow up and update me.')];
     return [SA.note, (SA.note ? '\n' : '') + ask[0], ask[1], link ? t('Open in ERP') + ': ' + link : ''].filter(Boolean).join('\n').slice(0, 3900);
   }
@@ -938,7 +927,6 @@
         try {
           await post('frappe.desk.form.assign_to.add', { doctype: sub.doctype, name: sub.name, assign_to: JSON.stringify([SA.user]), description: esc(saCaption(sub)).replace(/\n/g, '<br>'), priority: 'High' });
           SA.todo = 'ok';
-          if (sub.what === 'wo') { sub.holder.responsible = SA.user; sub.holder.responsible_name = SA.done; }
         } catch (e) { SA.todo = e.message || String(e); }
       }
       const h = sub.holder; (h.assignments || (h.assignments = [])).push({ type: justify ? 'justify' : 'assign', to: SA.done, user: SA.user, on: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' '), by: me(), note: SA.note });
@@ -949,95 +937,76 @@
     SA.busy = false; render();
   }
   function saClick(d) {
-    if (d.sigAssign) { saOpen(d.sigAssign, 'sig', 'assign'); return true; }
-    if (d.sigJustify) { saOpen(d.sigJustify, 'sig', 'justify'); return true; }
-    if (d.woAssign) { saOpen(d.woAssign, 'wo', 'assign'); return true; }
-    if (d.woJustify) { saOpen(d.woJustify, 'wo', 'justify'); return true; }
+    if (d.sigAssign) { saOpen(d.sigAssign, 'assign'); return true; }
+    if (d.sigJustify) { saOpen(d.sigJustify, 'justify'); return true; }
     if (!SA.open) return false;
     if (d.saClose) { saClose(); return true; }
     if (d.saUser) { if (!SA.busy) { SA.note = host.querySelector('[data-sa-note]')?.value ?? SA.note; SA.user = d.saUser; SA.error = ''; render(); } return true; }
     if (d.saSend) { saSend(); return true; }
     return false;
   }
-  /* ───────── Production (CEO): a reporting month against a comparison month (server script ceo_production) ─────────
-     Own filters (months, location, item group); the toolbar company applies too. The overdue list is every open work order
-     past its due date, whatever the month; Assign and Request justification send it through Durar Messenger (popup above). */
-  Object.assign(AR, { 'Production': 'الإنتاج', 'Comparison month': 'شهر المقارنة', 'Reporting month': 'شهر التقرير', 'Location': 'الموقع', 'Item group': 'مجموعة الأصناف',
-    'Target achievement': 'تحقيق المستهدف', 'Completed work orders': 'أوامر العمل المكتملة', 'Pending work orders': 'أوامر العمل المعلقة', 'Overdue work orders': 'أوامر العمل المتأخرة',
-    'Production target vs actual by item': 'المستهدف مقابل الفعلي حسب الصنف', 'Finished item': 'الصنف التام', 'ERP UOM': 'وحدة القياس', 'Target': 'المستهدف', 'Actual': 'الفعلي',
-    'Variance': 'الفرق', 'Achievement %': 'نسبة التحقيق', 'Production exceptions': 'استثناءات الإنتاج', 'Rejections': 'المرفوضات', 'Scrap': 'الخردة', 'Material shortages': 'نقص المواد',
-    'Downtime': 'التوقف', 'Not recorded': 'غير مسجل', 'Signals · Overdue work orders': 'المؤشرات · أوامر العمل المتأخرة', 'Work order': 'أمر العمل', 'Pending qty': 'الكمية المعلقة',
-    'Due date': 'تاريخ الاستحقاق', 'Responsible person': 'المسؤول', 'Issue': 'المشكلة', 'Status': 'الحالة', 'Sent': 'أُرسل', 'Request justification': 'طلب تبرير', 'Justify': 'تبرير', 'Added to their ToDo list.': 'وأُضيف إلى قائمة مهامه.', 'The message was sent, but the ToDo could not be added:': 'أُرسلت الرسالة، لكن تعذرت إضافة المهمة:',
-    'It is also added to their ERP ToDo list.': 'ويُضاف أيضًا إلى قائمة مهامه في النظام.', 'Please reply with the reason for this and what you will do about it.': 'يرجى الرد بالسبب وما ستفعله حياله.',
-    'Material shortage': 'نقص مواد', 'Not started': 'لم يبدأ', 'Partly produced': 'منتج جزئيًا', 'Not Started': 'لم يبدأ', 'In Process': 'قيد التنفيذ', 'days late': 'يوم تأخير',
-    'Justification requested from': 'طُلب التبرير من', 'Justification requested by': 'طلب التبرير', 'Overdue work order': 'أمر عمل متأخر', 'work orders': 'أوامر عمل',
-    'Please reply with the reason for the delay and the new completion date.': 'يرجى الرد بسبب التأخير وتاريخ الإنجاز الجديد.', 'Message (optional)': 'الرسالة (اختيارية)',
-    'Pending': 'المعلق', 'of': 'من', 'Due': 'الاستحقاق', 'Planned start': 'بداية مخططة', 'pending': 'معلق', 'Show all items': 'عرض كل الأصناف', 'Show all work orders': 'عرض كل أوامر العمل' });
-  const PR = { month: '', compare: '', location: '', group: '', all: false, odAll: false };
+  /* ───────── Finance Dashboard (CEO): a reporting month against a comparison month, from the General Ledger (server script
+     ceo_finance) ─────────  Own filters: months, cost centre (Profit & Loss only) and display currency (converted here with the
+     rate the server returns); the toolbar company applies too. Layout follows the "Finance Dashboard" design the CEO gave. */
+  Object.assign(AR, { 'Finance Dashboard': 'لوحة المالية', 'Monthly comparison': 'مقارنة شهرية', 'Comparison': 'المقارنة', 'Reporting': 'التقرير', 'Cost centre': 'مركز التكلفة',
+    'Currency': 'العملة', 'Revenue': 'الإيرادات', 'Gross Margin': 'هامش الربح الإجمالي', 'Net Profit': 'صافي الربح', 'Cash & Bank': 'النقد والبنوك', 'Margin': 'الهامش',
+    'Profit & Loss': 'الأرباح والخسائر', 'Balance Sheet': 'الميزانية العمومية', 'Account': 'الحساب', 'Change': 'التغير', 'Cost of Sales': 'تكلفة المبيعات', 'Gross Profit': 'إجمالي الربح',
+    'Expenses': 'المصروفات', 'Tax & Zakat': 'الضريبة والزكاة', 'Net Profit / Loss': 'صافي الربح / الخسارة', 'Receivables': 'الذمم المدينة', 'Inventory': 'المخزون',
+    'Total Assets': 'إجمالي الأصول', 'Payables': 'الذمم الدائنة', 'Total Liabilities': 'إجمالي الخصوم', 'Total Equity': 'إجمالي حقوق الملكية', 'ERP source: General Ledger': 'المصدر: دفتر الأستاذ العام',
+    'All group companies': 'كل شركات المجموعة', 'All cost centres': 'كل مراكز التكلفة' });
+  const FX = { month: '', compare: '', cc: '', cur: 'SAR' };
   const ymOf = (y, m) => y + '-' + String(m).padStart(2, '0');
-  function prDefaults() {
-    if (PR.month) return;
-    const td = today(), y = Number(td.slice(0, 4)), m = Number(td.slice(5, 7));
+  function fxDefaults() {
+    if (FX.month) return;
     /* the last complete month against the month before it; the current month can be chosen */
-    const prev = (yy, mm) => (mm === 1 ? [yy - 1, 12] : [yy, mm - 1]), r = prev(y, m), c = prev(r[0], r[1]);
-    PR.month = ymOf(r[0], r[1]); PR.compare = ymOf(c[0], c[1]);
+    const td = today(), prev = (yy, mm) => (mm === 1 ? [yy - 1, 12] : [yy, mm - 1]), r = prev(Number(td.slice(0, 4)), Number(td.slice(5, 7))), c = prev(r[0], r[1]);
+    FX.month = ymOf(r[0], r[1]); FX.compare = ymOf(c[0], c[1]);
   }
-  const prSig = () => { prDefaults(); return [PR.month, PR.compare, PR.location, PR.group].join('|'); };
-  function prMonths() {
+  const fxSig = () => { fxDefaults(); return [FX.month, FX.compare, FX.cc].join('|'); };
+  function fxMonths() {
     const td = today(); let y = Number(td.slice(0, 4)), m = Number(td.slice(5, 7)); const out = [];
     for (let i = 0; i < 24; i++) { out.push(ymOf(y, m)); m = m - 1; if (!m) { m = 12; y = y - 1; } }
     return out;
   }
   const monLabel = v => t(MONTHS[Number(String(v).slice(5, 7)) - 1] || '') + ' ' + String(v).slice(0, 4);
-  function production() {
-    const d = S.production; if (!d) return '';
-    const R = d.report, C = d.compare, cm = monLabel(C.month), rm = monLabel(R.month);
-    const sel = (lbl, k, opts, val) => '<label class="pr-f"><span>' + esc(t(lbl)) + '</span><select class="cc-input" data-pr="' + k + '" data-fk="pr:' + k + '">'
+  function finance() {
+    const d = S.fin; if (!d) return '';
+    const cur = (d.currencies || []).find(c => c.code === FX.cur) || { code: 'SAR', sar_per: 1 };
+    const conv = v => (v == null ? v : v / (cur.sar_per || 1)), M = (v, compact) => money(conv(v), cur.code, compact);
+    const cm = monLabel(d.compare.month), rm = monLabel(d.report.month), cmS = t(MONTHS[Number(d.compare.month.slice(5, 7)) - 1]), rmS = t(MONTHS[Number(d.report.month.slice(5, 7)) - 1]);
+    const pl = d.pl, bs = d.bs;
+    const gp = i => pl.revenue[i] - pl.cogs[i], np = i => gp(i) - pl.expenses[i] - pl.tax[i], mg = (v, i) => (pl.revenue[i] ? 100 * v / pl.revenue[i] : null);
+    /* no percentage when the figure changes sign (a loss turning into a profit): the amount says it */
+    const ch = (a, b) => (a && (a > 0) === (b > 0) ? 100 * (b - a) / Math.abs(a) : null);
+    const sel = (lbl, k, opts, val) => '<label class="fx-f"><span>' + esc(t(lbl)) + '</span><select data-fx="' + k + '" data-fk="fx:' + k + '">'
       + opts.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === val ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
-    const months = prMonths().map(v => [v, monLabel(v)]), all = [['', t('All')]];
-    let h = '<div class="pr-filters">' + sel('Comparison month', 'compare', months, PR.compare) + sel('Reporting month', 'month', months, PR.month)
-      + sel('Location', 'location', all.concat((d.locations || []).map(x => [x, x])), PR.location) + sel('Item group', 'group', all.concat((d.item_groups || []).map(x => [x, x])), PR.group) + '</div>';
-    const vs = v => t('vs') + ' ' + cm + ': ' + v;
-    const pv = v => (v == null ? '—' : pct(v));
-    h += '<div class="cc-kpis cc-kpis-d">'
-      + kpi({ label: t('Target achievement') + ' · ' + rm, value: pv(R.achievement), sub: vs(pv(C.achievement)) })
-      + kpi({ label: t('Completed work orders'), value: n0(R.completed), sub: vs(n0(C.completed)) })
-      + kpi({ label: t('Pending work orders'), value: n0(R.pending), sub: vs(n0(C.pending)) })
-      + kpi({ label: t('Overdue work orders'), value: n0(R.overdue), tone: R.overdue ? 'warn' : '', sub: vs(n0(C.overdue)) }) + '</div>';
-    const items = PR.all ? d.items : d.items.slice(0, 25);
-    const varc = x => '<span class="' + (x.variance < 0 ? 'cc-neg' : x.variance > 0 ? 'cc-pos' : '') + '">' + (x.variance > 0 ? '+' : '') + n0(x.variance) + '</span>';
-    h += panel(t('Production target vs actual by item') + ' · ' + rm, coTable(items, [[t('Finished item'), x => '<b>' + esc(x.item_name) + '</b> <span class="muted">· <bdi>' + esc(x.item) + '</bdi></span>'],
-      [t('ERP UOM'), x => esc(x.uom)], [t('Target'), x => n0(x.target), 1], [t('Actual'), x => n0(x.actual), 1], [t('Variance'), varc, 1],
-      [t('Achievement %'), x => (x.pct == null ? '<span class="muted">' + t('No target') + '</span>' : attain(x.pct)), 1], [cm, x => (x.cmp_pct == null ? '<span class="muted">—</span>' : pct(x.cmp_pct)), 1]])
-      + (d.items.length > 25 ? '<p class="cc-center"><button type="button" class="cc-btn sm" data-pr-all="1" data-fk="prall">' + t(PR.all ? 'Show fewer' : 'Show all items') + ' (' + n0(d.items.length) + ')</button></p>' : '')
-      + '<p class="cc-basis">' + esc(R.target_source === 'production_target' ? t('Target: Manufacturing Production Target for the month.') : t('Target: quantity of the work orders planned to start in the month (no Manufacturing Production Target is entered for it).'))
-      + ' ' + esc(t('Actual: finished items of Manufacture stock entries posted in the month. Target achievement = average over items of actual ÷ target, each capped at 100%, so different units are never added.')) + '</p>',
-      n0(d.items_total) + ' ' + t('items'), 'cc-ins');
-    const ex = (label, value, sub, tone) => kpi({ label: t(label), value, sub, tone });
-    h += panel(t('Production exceptions') + ' · ' + rm, '<div class="cc-kpis cc-kpis-d">'
-      + ex('Rejections', n0(R.rejections.qty), n0(R.rejections.orders) + ' ' + t('work orders') + ' · ' + vs(n0(C.rejections.qty)))
-      + ex('Scrap', money(R.scrap.value, 'SAR', 1), n0(R.scrap.qty) + ' ' + t('qty') + ' · ' + vs(money(C.scrap.value, 'SAR', 1)), R.scrap.value > C.scrap.value ? 'warn' : '')
-      + ex('Material shortages', n0(R.shortages), t('open work orders') + ' · ' + vs(n0(C.shortages)), R.shortages ? 'warn' : '')
-      + ex('Downtime', d.downtime_recorded ? n0(R.downtime_hours) + ' h' : '<span class="muted">' + t('Not recorded') + '</span>', d.downtime_recorded ? vs(n0(C.downtime_hours) + ' h') : t('No Downtime Entry in ERP yet'))
-      + '</div><p class="cc-basis">' + esc(t('Rejections: process loss recorded on work orders completed in the month (no Quality Inspections are recorded in ERP). Scrap: scrap lines of Manufacture stock entries. Material shortages: open work orders planned in the month whose remaining materials exceed the stock in their source warehouse today.')) + '</p>', '', 'cc-ins');
-    const od = d.overdue || [], rows = PR.odAll ? od : od.slice(0, 25);
-    const sentCell = x => { const xs = (x.assignments || []).slice().reverse(); return xs.length ? xs.slice(0, 2).map(a => '<small class="pr-sent' + (a.type === 'justify' ? ' j' : '') + '">' + t(a.type === 'justify' ? 'Justification requested from' : 'Assigned to') + ' <b>' + esc(a.to) + '</b> · <bdi>' + esc(String(a.on).slice(0, 16)) + '</bdi></small>').join('') : '<span class="muted">—</span>'; };
-    const acts = x => canSetSig() ? '<span class="pr-acts"><button type="button" class="cc-btn sm primary" data-wo-assign="' + esc(x.wo) + '" data-fk="woas:' + esc(x.wo) + '">' + t('Assign') + '</button><button type="button" class="cc-btn sm" data-wo-justify="' + esc(x.wo) + '" data-fk="wojs:' + esc(x.wo) + '">' + t('Justify') + '</button></span>' : '';
-    h += panel(t('Signals · Overdue work orders'), coTable(rows, [[t('Work order'), x => '<a class="cc-link" href="/app/work-order/' + encodeURIComponent(x.wo) + '"><bdi>' + esc(x.wo) + '</bdi></a>'],
-      [t('Finished item'), x => esc(x.item_name) + ' <span class="muted">· <bdi>' + esc(x.item) + '</bdi></span>'], [t('Pending qty'), x => n0(x.pending), 1], [t('ERP UOM'), x => esc(x.uom)],
-      [t('Due date'), x => '<bdi>' + esc(x.due) + '</bdi>' + (x.days_late != null ? ' <small class="cc-neg">' + n0(x.days_late) + ' ' + t('days late') + '</small>' : '')],
-      [t('Responsible person'), x => esc(x.responsible_name)], [t('Issue'), x => (x.issue === 'Material shortage' ? '<span class="cc-neg">' + t(x.issue) + '</span>' + ((x.short_items || []).length ? ' <small class="muted">' + esc(x.short_items.join(', ')) + '</small>' : '') : esc(t(x.issue)))],
-      [t('Status'), x => esc(t(x.status))], [t('Sent'), sentCell]].concat(canSetSig() ? [['', acts]] : []))
-      + (od.length > 25 ? '<p class="cc-center"><button type="button" class="cc-btn sm" data-pr-odall="1" data-fk="prodall">' + t(PR.odAll ? 'Show fewer' : 'Show all work orders') + ' (' + n0(od.length) + (d.overdue_more ? '+' : '') + ')</button></p>' : '')
-      + '<p class="cc-basis">' + esc(t('Every open work order (Not Started / In Process) past its due date (expected delivery, else planned end, else planned start), whatever the month; filtered by location and item group. Responsible person: the user the work order is assigned to, else who created it.')) + '</p>',
-      n0(od.length), 'cc-ins');
-    h += '<p class="cc-basis">' + esc(t('ERP sources: Manufacturing Production Target, Work Orders, Stock Entries (Manufacture), stock balances (Bin), Downtime Entries. As of') + ' ' + d.asof + (d.company ? ' · ' + d.company : '')) + '</p>';
+    const months = fxMonths().map(v => [v, monLabel(v)]);
+    let h = '<div class="fx"><header class="fx-top"><p class="fx-co">' + esc((d.company || t('All group companies')).toUpperCase()) + '</p><h2>' + t('Finance Dashboard') + '</h2><p class="fx-sub">' + t('Monthly comparison') + ' · ' + esc(cm) + ' → ' + esc(rm) + '</p></header>';
+    h += '<div class="fx-filters">' + sel('Comparison', 'compare', months, FX.compare) + sel('Reporting', 'month', months, FX.month)
+      + sel('Cost centre', 'cc', [['', t('All cost centres')]].concat((d.cost_centers || []).map(x => [x, x])), FX.cc) + sel('Currency', 'cur', (d.currencies || []).map(c => [c.code, c.code]), cur.code) + '</div>';
+    const card = (title, value, sub, tone) => '<section class="fx-card"><h3>' + esc(t(title)) + '</h3><strong class="' + (tone || '') + '">' + value + '</strong><span>' + sub + '</span></section>';
+    const delta = (a, b) => { const v = ch(a, b); return v == null ? '—' : '<span class="' + (v < 0 ? 'cc-neg' : 'cc-pos') + '">' + (v > 0 ? '+' : '') + pct(v) + '</span>'; };
+    h += '<div class="fx-cards">'
+      + card('Revenue', M(pl.revenue[1], 1), t('vs') + ' ' + esc(cmS) + ': ' + delta(pl.revenue[0], pl.revenue[1]))
+      + card('Gross Margin', M(gp(1), 1), t('Margin') + ': <b>' + pct(mg(gp(1), 1)) + '</b> <small class="muted">(' + esc(cmS) + ' ' + pct(mg(gp(0), 0)) + ')</small>')
+      + card('Net Profit', M(np(1), 1), t('Margin') + ': <b>' + pct(mg(np(1), 1)) + '</b> <small class="muted">(' + esc(cmS) + ' ' + pct(mg(np(0), 0)) + ')</small>', np(1) < 0 ? 'cc-neg' : '')
+      + card('Cash & Bank', M(bs.cash[1], 1), t('vs') + ' ' + esc(cmS) + ': ' + delta(bs.cash[0], bs.cash[1]))
+      + '</div>';
+    /* good = which direction of change is good news: +1 up is good, -1 up is bad */
+    const row = (label, a, b, good, strong) => {
+      const v = b - a, p = ch(a, b), tone = !v || !good ? '' : (v * good > 0 ? 'cc-pos' : 'cc-neg');
+      return '<tr' + (strong ? ' class="fx-tot"' : '') + '><th scope="row">' + esc(t(label)) + '</th><td>' + M(a) + '</td><td>' + M(b) + '</td><td class="' + tone + '">' + (v > 0 ? '+' : '') + M(v)
+        + (p == null ? '' : ' <small>(' + (p > 0 ? '+' : '') + pct(p) + ')</small>') + '</td></tr>';
+    };
+    const table = (title, rows) => '<section class="fx-tbl"><h3>' + esc(t(title)) + '</h3><div class="cc-table-wrap"><table><thead><tr><th scope="col">' + t('Account') + '</th><th scope="col">' + esc(cm) + '</th><th scope="col">' + esc(rm) + '</th><th scope="col">' + t('Change') + '</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div></section>';
+    h += '<div class="fx-two">' + table('Profit & Loss', [row('Revenue', pl.revenue[0], pl.revenue[1], 1), row('Cost of Sales', pl.cogs[0], pl.cogs[1], -1), row('Gross Profit', gp(0), gp(1), 1, 1),
+      row('Expenses', pl.expenses[0], pl.expenses[1], -1), row('Tax & Zakat', pl.tax[0], pl.tax[1], -1), row('Net Profit / Loss', np(0), np(1), 1, 1)])
+      + table('Balance Sheet', [row('Cash & Bank', bs.cash[0], bs.cash[1], 1), row('Receivables', bs.receivables[0], bs.receivables[1], 0), row('Inventory', bs.inventory[0], bs.inventory[1], 0),
+        row('Total Assets', bs.assets[0], bs.assets[1], 1, 1), row('Payables', bs.payables[0], bs.payables[1], 0), row('Total Liabilities', bs.liabilities[0], bs.liabilities[1], -1, 1), row('Total Equity', bs.equity[0], bs.equity[1], 1, 1)]) + '</div>';
+    h += '<p class="fx-src">' + t('ERP source: General Ledger') + '</p><p class="cc-basis">' + esc(t('Revenue = Income accounts. Cost of sales = Cost of Goods Sold accounts and the "Cost of Sale" group. Tax & Zakat = the zakat / tax-on-profit expense accounts. Expenses = every other expense account. Period closing entries are left out of the months. Balance sheet = ledger balances at each month end; equity includes the result not yet closed.'))
+      + (FX.cc ? ' ' + esc(t('The cost centre filters the Profit & Loss only; the balance sheet is for the whole company.')) : '') + (d.company ? '' : ' ' + esc(t('All companies are added together in SAR; transactions between group companies are not eliminated.')))
+      + (cur.code !== 'SAR' ? ' ' + esc('1 ' + cur.code + ' = ' + cur.sar_per + ' SAR (' + t('Currency Exchange') + ', ' + cur.date + ').') : '') + ' ' + esc(t('As of') + ' ' + d.asof) + '</p></div>';
     return h;
-  }
-  function prClick(d) {
-    if (d.prAll) { PR.all = !PR.all; render(); return true; }
-    if (d.prOdall) { PR.odAll = !PR.odAll; render(); return true; }
-    return false;
   }
   /* ───────── Deep dive: the views of CEO Command Center v1, read from v1's own server scripts (same figures) ─────────
      One section at a time; follows the period and company filters; drill-downs pass each level's key as the
@@ -1643,7 +1612,7 @@
     let body = '';
     if (S.error && !d) body = stateBox(/permission|access/i.test(S.error) ? 'restricted' : 'error', /permission|access/i.test(S.error) ? 'Permission restricted' : 'Source unavailable', S.error) + '<p class="cc-center"><button class="cc-btn" data-action="refresh">' + t('Retry') + '</button></p>';
     else if (!d || d._key !== key() && S.busy) body = skeleton();
-    else body = '<div class="cc-view' + (lastTab !== S.tab ? ' enter' : '') + '"' + (S.busy ? ' aria-busy="true"' : '') + '>' + (S.tab === 'overview' ? overview() : S.tab === 'approvals' ? approvals() : S.tab === 'insights' ? insights() : S.tab === 'production' ? production() : S.tab === 'signals' ? signalsTab() : S.tab === 'reports' ? reportsTab() : department()) + '</div>';
+    else body = '<div class="cc-view' + (lastTab !== S.tab ? ' enter' : '') + '"' + (S.busy ? ' aria-busy="true"' : '') + '>' + (S.tab === 'overview' ? overview() : S.tab === 'approvals' ? approvals() : S.tab === 'insights' ? insights() : S.tab === 'fin' ? finance() : S.tab === 'signals' ? signalsTab() : S.tab === 'reports' ? reportsTab() : department()) + '</div>';
     const notes = S.notices.map(n => '<div class="cc-note warn">' + esc(n) + ' <button class="cc-link" data-action="dismiss">OK</button></div>').join('')
       + (S.refreshError ? '<div class="cc-note bad">' + t('Could not refresh:') + ' ' + esc(S.refreshError) + ' <button class="cc-link" data-action="refresh">' + t('Retry') + '</button></div>' : '');
     const foot = S.tab === 'approvals' ? t('Decisions are applied through the ERP workflow with your own permissions, exactly like the button on each form, and are recorded in the document history. Priority rules: urgent = deadline within 3 days, in progress or value ≥ 50,000; high = deadline within 14 days or value ≥ 10,000; routine = requests under 1,000; stale = dates already passed.')
@@ -1687,8 +1656,7 @@
     const d = el.dataset;
     if (el.tagName === 'A') return;
     if (apClick(el, d)) return;
-    if ((d.sigAssign || d.sigJustify || d.woAssign || d.woJustify || SA.open) && saClick(d)) return;
-    if ((d.prAll || d.prOdall) && prClick(d)) return;
+    if ((d.sigAssign || d.sigJustify || SA.open) && saClick(d)) return;
     if (d.sigKind !== undefined || d.sigHandled || d.sigMore || d.sigRefresh || d.sigSet) { sigClick(d, el); return; }
     if (d.tab) return switchTab(d.tab);
     if (d.lang) { if (S.lang !== d.lang) { S.lang = d.lang; persist(); UI.pop = null; render(); } return; }
@@ -1721,7 +1689,7 @@
     if (d.routeList) { openList(S.drawer.list); return; }
     if (d.related) { const p = d.related.split('|'); frappe.set_route('Form', p[0], p[1]); return; }
     switch (d.action) {
-      case 'refresh': { const current = S.dept[S.tab]; S.dept = {}; if (current) S.dept[S.tab] = current; S.drill = {}; if (S.tab !== 'overview') S.overview = null; if (S.tab !== 'approvals') S.appr = null; if (S.tab !== 'insights') S.insights = null; if (S.tab !== 'production') S.production = null; S.allRows = null; load(true); break; }
+      case 'refresh': { const current = S.dept[S.tab]; S.dept = {}; if (current) S.dept[S.tab] = current; S.drill = {}; if (S.tab !== 'overview') S.overview = null; if (S.tab !== 'approvals') S.appr = null; if (S.tab !== 'insights') S.insights = null; if (S.tab !== 'fin') S.fin = null; S.allRows = null; load(true); break; }
       case 'close': S.drawer = null; render(); break;
       case 'view-all': S.queueAll = true; S.page = 0; if (!S.group) S.group = S.overview.counts_by_group.decision ? 'decision' : 'escalation'; loadAll(); break;
       case 'view-top': S.queueAll = false; S.page = 0; render(); break;
@@ -1752,7 +1720,7 @@
     if (el.matches('[data-apsort]')) { AP.sort = el.value; render(); }
     else if (el.matches('[data-apsel]')) { el.checked ? AP.sel.add(el.dataset.apsel) : AP.sel.delete(el.dataset.apsel); render(); }
     else if (el.matches('[data-sev]')) { S.severity = el.value; S.page = 0; render(); }
-    else if (el.matches('[data-pr]')) { PR[el.dataset.pr] = el.value; PR.all = false; PR.odAll = false; load(); }
+    else if (el.matches('[data-fx]')) { FX[el.dataset.fx] = el.value; if (el.dataset.fx === 'cur') render(); else load(); }
     else if (el.matches('[data-sig-dept]')) { (S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 })).dept = el.value; S.sig.n = 30; render(); }
     else if (el.matches('[data-owner]')) { S.owner = el.value; S.page = 0; render(); }
     else if (el.matches('[data-fd]') && UI.fd) { UI.fd.company = el.value; render(); }
