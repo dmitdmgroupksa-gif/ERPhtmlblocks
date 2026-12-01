@@ -724,10 +724,18 @@
     const assign = canSetSig() && sigOpen(s) && SIG_ASSIGNABLE.includes(s.kind) ? '<button type="button" class="cc-btn sm primary" data-sig-assign="' + esc(s.name) + '" data-fk="sigas:' + esc(s.name) + '">' + t('Assign') + '</button>' : '';
     const acts = canSetSig() ? assign + (sigOpen(s) ? (s.status === 'Open' ? btn('Seen', 'Mark seen') : '') + btn('Actioned', 'Actioned') + btn('Dismissed', 'Dismiss') : btn('Open', 'Reopen')) : '';
     return '<article class="cc-sig k-' + esc(k) + '"><div class="cc-sig-h"><span class="cc-sig-k">' + esc(t(s.kind)) + '</span>' + (SIG_GROUP[s.rule] ? '<span class="muted">' + esc(t(SIG_GROUP[s.rule])) + '</span>' : '')
-      + '<span class="muted">' + esc(t(SIG_DEPT[s.department] || s.department || '')) + '</span>' + (s.status !== 'Open' ? pill(s.status, s.status === 'Actioned' ? 'good' : 'muted') : '') + (s._sentTo ? pill(t('Sent to') + ' ' + s._sentTo, 'good') : '') + '<span class="cc-sig-s" title="' + esc(t('Score: urgency or value, 0–100')) + '"><span class="cc-att-b"><i style="width:' + Math.max(4, Math.min(100, s.score || 0)) + '%"></i></span><b>' + n0(s.score) + '</b></span></div>'
+      + '<span class="muted">' + esc(t(SIG_DEPT[s.department] || s.department || '')) + '</span>' + (s.status !== 'Open' ? pill(s.status, s.status === 'Actioned' ? 'good' : 'muted') : '') + '<span class="cc-sig-s" title="' + esc(t('Score: urgency or value, 0–100')) + '"><span class="cc-att-b"><i style="width:' + Math.max(4, Math.min(100, s.score || 0)) + '%"></i></span><b>' + n0(s.score) + '</b></span></div>'
       + '<h4>' + esc(s.title) + '</h4><p class="cc-sig-why"><b>' + t('Why') + ':</b> ' + esc(s.explanation || '') + '</p>'
       + (s.action_hint ? '<p class="cc-sig-do"><b>' + t('Suggested') + ':</b> ' + esc(s.action_hint) + (s.owner_hint ? ' <span class="muted">· ' + t('Who') + ': ' + esc(s.owner_hint) + '</span>' : '') + '</p>' : '')
+      + sigAssigned(s)
       + '<div class="cc-sig-f"><span class="muted">' + esc(t('First seen') + ' ' + String(s.first_seen || '').slice(0, 10)) + (s.status_by && !sigOpen(s) ? ' · ' + esc(s.status_by) : '') + '</span>' + subj + '<span class="cc-sig-b">' + acts + '</span></div></article>';
+  }
+  /* who the signal was sent to (latest first), from the comments the Assign popup leaves on the CEO Signal */
+  function sigAssigned(s) {
+    const xs = (s.assignments || []).slice().reverse(); if (!xs.length) return '';
+    const when = v => String(v || '').slice(0, 16).replace('T', ' ');
+    return '<ul class="cc-sig-as">' + xs.slice(0, 3).map((a, i) => '<li' + (i ? ' class="muted"' : '') + '>' + icon('check') + '<span>' + t('Assigned to') + ' <b>' + esc(a.to) + '</b> · <bdi>' + esc(when(a.on)) + '</bdi>'
+      + (a.note ? ' — <q>' + esc(a.note) + '</q>' : '') + '</span></li>').join('') + (xs.length > 3 ? '<li class="muted">… ' + n0(xs.length - 3) + ' ' + t('earlier') + '</li>' : '') + '</ul>';
   }
   async function sigClick(d, el) {
     const SG = S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 });
@@ -751,7 +759,8 @@
     'No employee matches': 'لا يوجد موظف مطابق', 'Could not load employees:': 'تعذر تحميل الموظفين:', 'Could not send:': 'تعذر الإرسال:', 'Sent to': 'أُرسل إلى',
     'in Durar Messenger.': 'في مراسلة درر.', 'Sent from your own Durar Messenger account as a picture of this signal, with your note below it.': 'يُرسل من حسابك في مراسلة درر كصورة لهذا المؤشر، وملاحظتك أسفلها.',
     'Assigned to you by': 'أسنده إليك', 'Please follow up and update me.': 'يرجى المتابعة وإبلاغي بالمستجدات.', 'Open in ERP': 'فتح في النظام', 'Upload failed.': 'فشل الرفع.',
-    'Suggested action': 'الإجراء المقترح', 'First seen': 'أول ظهور', 'Score': 'الدرجة', 'Picture that will be sent': 'الصورة التي سترسل' });
+    'Suggested action': 'الإجراء المقترح', 'Assigned to': 'أُسند إلى', 'earlier': 'سابقة', 'You are signed in as': 'أنت مسجل الدخول باسم',
+    'which is not linked to an active Employee in ERP. Messages are sent from the signed-in account: sign in as info@dmgroupksa.com (the CEO) to assign, or link this user to an Employee record.': 'وهو غير مرتبط بموظف نشط في النظام. تُرسل الرسائل من الحساب المسجل: سجّل الدخول باسم info@dmgroupksa.com (الرئيس التنفيذي) للإسناد، أو اربط هذا المستخدم بسجل موظف.', 'First seen': 'أول ظهور', 'Score': 'الدرجة', 'Picture that will be sent': 'الصورة التي سترسل' });
   const SIG_ASSIGNABLE = ['Risk', 'Opportunity', 'Anomaly'];
   const SA = { open: null, q: '', user: '', note: '', busy: false, done: '', error: '', people: null, loadErr: '', png: '', blob: null, clientId: '' };
   const SIG_INK = { risk: ['#c0392b', '#a8321f'], opportunity: ['#18794e', '#17714a'], anomaly: ['#b7791f', '#7d5200'], recommendation: ['#2b4fc1', '#1d3a9f'] };
@@ -848,7 +857,9 @@
       + '<footer><button type="button" class="cc-btn primary" data-sa-close="1" data-fk="sadone">' + t('Done') + '</button></footer></div>';
     const q = SA.q.toLowerCase();
     let people;
-    if (SA.loadErr) people = '<p class="cc-neg">' + t('Could not load employees:') + ' ' + esc(SA.loadErr) + '</p>';
+    if (SA.loadErr) people = '<p class="cc-neg" role="alert">' + (/active employees/i.test(SA.loadErr)
+      ? t('You are signed in as') + ' <b data-raw>' + esc(me()) + '</b>, ' + t('which is not linked to an active Employee in ERP. Messages are sent from the signed-in account: sign in as info@dmgroupksa.com (the CEO) to assign, or link this user to an Employee record.').replace('info@dmgroupksa.com', '<b data-raw>info@dmgroupksa.com</b>')
+      : t('Could not load employees:') + ' ' + esc(SA.loadErr)) + '</p>';
     else if (!SA.people) people = '<p class="muted" role="status">' + t('Loading employees…') + '</p>';
     else people = '<div class="sa-people" role="listbox" aria-label="' + esc(t('Employee')) + '">' + SA.people.map(p => {
       const ini = String(p.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -891,7 +902,8 @@
       const up = await res.json().catch(() => ({}));
       if (!res.ok || !up.file || !up.file.id) throw new Error(up.error || t('Upload failed.'));
       await msgr('messages.send', { conversationId: conversation.id, clientId: SA.clientId, body: saCaption(s), fileId: up.file.id });
-      SA.done = person ? person.name : SA.user; s._sentTo = SA.done;
+      SA.done = person ? person.name : SA.user;
+      (s.assignments || (s.assignments = [])).push({ to: SA.done, user: SA.user, on: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' '), by: me(), note: SA.note });
       /* a record on the signal itself; the message is already delivered, so a failure here is not shown */
       post('frappe.desk.form.utils.add_comment', { reference_doctype: 'CEO Signal', reference_name: s.name, content: esc('Assigned to ' + SA.done + ' (' + SA.user + ') in Durar Messenger' + (SA.note ? ': ' + SA.note : '')), comment_email: me(), comment_by: (frappe.session && frappe.session.user_fullname) || me() }).catch(() => {});
     } catch (e) { SA.error = e.message || String(e); }
@@ -1460,7 +1472,7 @@
     const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
     let node;
     while ((node = walker.nextNode())) {
-      if (node.parentElement.closest('textarea')) continue;
+      if (node.parentElement.closest('textarea, [data-raw]')) continue;   // data-raw: an account name the reader must see as typed
       const next = person(node.nodeValue);
       if (next !== node.nodeValue) node.nodeValue = next;
     }

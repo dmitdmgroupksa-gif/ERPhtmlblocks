@@ -591,6 +591,39 @@ def last_run():
     return r[0] if r else None
 
 
+def unescape(s):
+    for pair in [["&lt;", "<"], ["&gt;", ">"], ["&quot;", '"'], ["&#39;", "'"], ["&#x27;", "'"], ["&nbsp;", " "], ["&amp;", "&"]]:
+        s = s.replace(pair[0], pair[1])
+    return s
+
+
+# Who each signal was sent to: the block writes a Comment "Assigned to <name> (<user>) in Durar Messenger[: <note>]"
+# on the CEO Signal after the message is delivered. Oldest first, so the last one is the latest.
+def attach_assignments(rows):
+    names = [r.name for r in rows]
+    if not names:
+        return
+    by = {}
+    for c in sql("""select reference_name, content, creation, owner from `tabComment` where reference_doctype = 'CEO Signal'
+            and comment_type = 'Comment' and reference_name in %(n)s and content like %(p)s order by creation""", {"n": names, "p": "%Assigned to %"}):
+        text = unescape(U.strip_html(c.content or "")).strip()
+        at = text.find("Assigned to ")
+        end = text.find(" in Durar Messenger")
+        if at < 0 or end < 0:
+            continue
+        who = text[at + 12:end]
+        cut = who.rfind(" (")
+        to_user = who[cut + 2:-1] if cut > 0 and who.endswith(")") else ""
+        rest = text[end + 19:]
+        item = {"to": who[:cut] if cut > 0 else who, "user": to_user, "on": str(c.creation)[:16], "by": c.owner,
+                "note": rest[2:].strip()[:500] if rest.startswith(": ") else ""}
+        if c.reference_name not in by:
+            by[c.reference_name] = []
+        by[c.reference_name].append(item)
+    for r in rows:
+        r["assignments"] = by.get(r.name) or []
+
+
 if action == "set_status":
     if user not in CFG["users"] and len([r for r in roles if r in ["CEO", "System Manager", "Finance Manager"]]) == 0:
         frappe.throw("Only the CEO, the Finance Manager or a System Manager can change a signal's status.", title="Not Permitted")
@@ -614,5 +647,6 @@ else:
         where kind != 'System' and status in ('Open', 'Seen', 'Actioned', 'Dismissed') order by score desc limit 500""")
     cutoff = U.add_days(now, -30)
     rows = [r for r in rows if r.status in ["Open", "Seen"] or (r.status_on and r.status_on >= cutoff)]
+    attach_assignments(rows)
     meta = json.loads(lr.explanation) if lr and lr.explanation else {}
     frappe.response["message"] = {"signals": rows, "last_run": str(lr.last_seen) if lr else "", "ran_now": ran, "errors": meta.get("errors") or {}, "asof": T}

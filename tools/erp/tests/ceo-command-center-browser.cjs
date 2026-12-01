@@ -29,7 +29,7 @@ function V1(m, q) {
 function SIGNALS(action) {
   const S = (name, kind, rule, dept, score, title, status) => ({ name, kind, rule, department: dept, score, title, status: status || 'Open', explanation: 'Rule and numbers for ' + title, action_hint: 'Do something', owner_hint: 'Owner ' + name, subject_doctype: 'Customer', subject_name: 'CUST-' + name, first_seen: '2026-11-30 05:00:00' });
   return { last_run: action === 'refresh' ? '2026-11-30 12:00:00' : '2026-11-30 05:00:00', ran_now: action === 'refresh' ? 1 : 0, errors: action === 'refresh' ? {} : { slow_stock: 'timeout' }, asof: '2026-11-30', signals: [
-    S('s1', 'Risk', 'customer_payment_risk', 'finance', 92, 'Gulf Steel: SAR 1.2M overdue'), S('s2', 'Risk', 'stockout', 'operations', 70, 'Pipe 60: 3 days of stock left'),
+    S('s1', 'Risk', 'customer_payment_risk', 'finance', 92, 'Gulf Steel: SAR 1.2M overdue'), Object.assign(S('s2', 'Risk', 'stockout', 'operations', 70, 'Pipe 60: 3 days of stock left'), { assignments: [{ to: 'Ali Hassan', user: 'ali@example.com', on: '2026-11-29 09:15', by: 'ceo@example.com', note: 'Check with the warehouse' }] }),
     S('s3', 'Opportunity', 'dormant_customer', 'sales', 66, 'Najd Builders: no order for 120 days'), S('s4', 'Anomaly', 'duplicate_bill', 'finance', 88, 'Supplier bill entered twice'),
     S('s5', 'Recommendation', 'collection_calls', 'finance', 80, 'Collection calls this week'), S('s6', 'Recommendation', 'supplier_price_gap', 'procurement', 40, 'Pipe bought above best price'),
     S('s7', 'Risk', 'supplier_delay', 'procurement', 50, 'Old handled risk', 'Actioned')] };
@@ -83,7 +83,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: q.get('action') === 'set_status' ? { name: q.get('name'), status: q.get('status') } : SIGNALS(q.get('action')) }) }); });
     /* Durar Messenger relay and the panel's upload URL (assigning a signal) */
     await page.route('**/api/method/durar_messenger', r => { const q = new URLSearchParams(r.request().postData()), op = q.get('operation'), data = JSON.parse(q.get('data') || '{}'); log.push(['msgr', op, data]);
-      if (page.msgrFail === op) return r.fulfill({ status: 417, contentType: 'application/json', body: JSON.stringify({ exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: 'Messenger is unavailable. Check your connection and try again.' })]) }) });
+      if (page.msgrFail === op) return r.fulfill({ status: 417, contentType: 'application/json', body: JSON.stringify({ exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: op === 'directory' ? 'Messenger is available to active employees with an ERP user' : 'Messenger is unavailable. Check your connection and try again.' })]) }) });
       const out = op === 'directory' ? { people: [{ user: 'ceo@example.com', name: 'CEO' }, { user: 'sara@example.com', name: 'Sara Omar', department: 'Sales', designation: 'Sales Manager' }, { user: 'ali@example.com', name: 'Ali Hassan', department: 'Finance', designation: 'Credit Controller' }] }
         : op === 'conversations.direct' ? { conversation: { id: 'conv-' + data.user.split('@')[0] } } : op === 'files.ticket' ? { url: 'https://panel.test/api/messenger/v1/files?t=tk', maxBytes: 15728640 } : { message: { id: 'm1' } };
       r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: out }) }); });
@@ -326,7 +326,8 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     assert.match(await g.$('.sa-ok').innerText(), /Sent to Sara Omar in Durar Messenger/); ok('send: direct chat with the employee, PNG uploaded, one message with the picture and the note as its caption');
     await g.page.waitForTimeout(150); assert.ok(g.page.writes.some(w => w[0] === 'frappe.desk.form.utils.add_comment' && /Assigned to Sara Omar \(sara@example.com\) in Durar Messenger: Call them today/.test(w[1]))); ok('assignment recorded as a comment on the CEO Signal');
     await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); assert.equal(await g.$('.sa-modal').count(), 0);
-    assert.match(await g.$('.cc-sig.k-opportunity').innerText(), /Sent to Sara Omar/); ok('after Done the card shows who it was sent to');
+    assert.match(await g.$('.cc-sig.k-opportunity').innerText(), /Assigned to Sara Omar · 20\d\d-\d\d-\d\d \d\d:\d\d — “?Call them today, please\.”?/); ok('after Done the card shows who it was assigned to, when, and the note');
+    assert.match(await g.$('.cc-sig', ).nth(1).innerText(), /Assigned to Ali Hassan · 2026-11-29 09:15 — “?Check with the warehouse”?/); ok('an earlier assignment from the server is shown on its card');
     g.page.msgrFail = 'files.ticket'; await g.$('[data-sig-assign=s4]').click(); await g.page.waitForTimeout(200); assert.equal(await g.log.filter(x => x[1] === 'directory').length, 1);
     await g.$('.sa-p[data-sa-user="ali@example.com"]').click(); await g.$('[data-sa-send]').click(); await g.$('.sa-modal [role=alert]').waitFor();
     assert.match(await g.$('.sa-modal [role=alert]').innerText(), /Could not send: Messenger is unavailable/); assert.equal(g.log.filter(x => x[1] === 'messages.send').length, 1);
@@ -336,6 +337,9 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     assert.ok(await g.noOverflow()); await shot(g.page, 'signals-1440'); assert.deepEqual(g.errors, []); await g.ctx.close();
     const v = await open({ width: 390, height: 900 }, { roles: ['CEO Command Center Viewer'] }); await v.idle(); await v.$('.cc-tabs [data-tab=signals]').click(); await v.idle();
     assert.equal(await v.$('[data-sig-set]').count(), 0); assert.equal(await v.$('[data-sig-assign]').count(), 0); assert.ok(await v.noOverflow()); await shot(v.page, 'signals-390'); await v.ctx.close(); ok('viewer: read-only signals (no status buttons), no overflow at 390px');
+    const e = await open({ width: 1440, height: 900 }, { roles: ['System Manager'] }); e.page.msgrFail = 'directory'; await e.idle(); await e.$('.cc-tabs [data-tab=signals]').click(); await e.idle();
+    await e.$('[data-sig-assign]').first().click(); await e.$('.sa-modal [role=alert]').waitFor();
+    assert.match(await e.$('.sa-modal [role=alert]').innerText(), /signed in as ceo@example\.com, which is not linked to an active Employee[\s\S]*info@dmgroupksa\.com/); await e.ctx.close(); ok('signed in without an Employee record: the popup says which account and what to do');
     const f = await open({ width: 1440, height: 900 }, { signalsFail: true }); await f.idle(); await f.$('.cc-tabs [data-tab=signals]').click(); await f.page.waitForTimeout(1500);
     assert.match(await f.$('.cc-state').first().innerText(), /restricted to the CEO's team/); await f.ctx.close(); ok('signals refused: the server message is shown');
   }
