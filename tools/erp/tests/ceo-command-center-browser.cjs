@@ -32,12 +32,14 @@ function SIGNALS(action) {
     S('s1', 'Risk', 'customer_payment_risk', 'finance', 92, 'Gulf Steel: SAR 1.2M overdue'), Object.assign(S('s2', 'Risk', 'stockout', 'operations', 70, 'Pipe 60: 3 days of stock left'), { assignments: [{ to: 'Ali Hassan', user: 'ali@example.com', on: '2026-11-29 09:15', by: 'ceo@example.com', note: 'Check with the warehouse' }] }),
     S('s3', 'Opportunity', 'dormant_customer', 'sales', 66, 'Najd Builders: no order for 120 days'), S('s4', 'Anomaly', 'duplicate_bill', 'finance', 88, 'Supplier bill entered twice'),
     S('s5', 'Recommendation', 'collection_calls', 'finance', 80, 'Collection calls this week'), S('s6', 'Recommendation', 'supplier_price_gap', 'procurement', 40, 'Pipe bought above best price'),
-    S('s7', 'Risk', 'supplier_delay', 'procurement', 50, 'Old handled risk', 'Actioned')] };
+    S('s7', 'Risk', 'supplier_delay', 'procurement', 50, 'Old handled risk', 'Actioned'), S('s8', 'Financial Comment', 'fin_dso_up', 'finance', 100, 'BSS: customers take 102 days to pay')] };
 }
 /* synthetic ceo_finance payload (shape of the live script): amounts in SAR, [comparison, reporting] */
 function FINANCE(q) {
-  return { asof: '2026-11-17', company: q.get('company') || '', cost_center: q.get('cost_center') || '', report: { month: q.get('month'), from: q.get('month') + '-01', to: q.get('month') + '-30' },
-    compare: { month: q.get('compare'), from: q.get('compare') + '-01', to: q.get('compare') + '-31' },
+  const range = q.get('period') === 'range';
+  return { asof: '2026-11-17', period: range ? 'range' : 'month', company: q.get('company') || '', cost_center: q.get('cost_center') || '',
+    report: range ? { month: q.get('from_date'), from: q.get('from_date'), to: q.get('to_date') } : { month: q.get('month'), from: q.get('month') + '-01', to: q.get('month') + '-30' },
+    compare: range ? { month: q.get('compare_from'), from: q.get('compare_from'), to: q.get('compare_to') } : { month: q.get('compare'), from: q.get('compare') + '-01', to: q.get('compare') + '-31' },
     pl: { revenue: [5876070.63, 6701180.24], cogs: [3914339.08, 4578481.41], expenses: [1600536.5, 806447.4], tax: [410636.27, 0] },
     bs: { cash: [9276347.99, 10145212.85], receivables: [9163409.37, 9434524.37], inventory: [21533483.76, 20949733.68], assets: [48778423.16, 49648723.34], payables: [6599493.7, 5722320.01], liabilities: [16726307.26, 16280356], equity: [32052103.93, 33368355.36] },
     currencies: [{ code: 'SAR', sar_per: 1, date: '' }, { code: 'AED', sar_per: 1.024, date: '2025-08-01' }, { code: 'USD', sar_per: 3.755, date: '2025-08-14' }], cost_centers: ['CSD - STEEL - DMG', 'SRD - RENTAL - DMG'] };
@@ -99,7 +101,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
       const b = q.postDataBuffer() || Buffer.alloc(0); log.push(['upload', q.headers()['content-type'], b.length, decodeURIComponent(q.headers()['x-file-name'] || ''), b.slice(1, 4).toString()]);
       r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ file: { id: 'file-1' } }) }); });
-    await page.route('**/api/method/ceo_finance', r => { const q = new URLSearchParams(r.request().postData()); log.push(['finance', q.get('month'), q.get('compare'), q.get('cost_center'), q.get('company')]);
+    await page.route('**/api/method/ceo_finance', r => { const q = new URLSearchParams(r.request().postData()); log.push(q.get('period') === 'range' ? ['range', q.get('from_date'), q.get('to_date'), q.get('compare_from'), q.get('compare_to'), q.get('cost_center')] : ['finance', q.get('month'), q.get('compare'), q.get('cost_center'), q.get('company')]);
       r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: FINANCE(q) }) }); });
     await page.route('**/api/method/ceo_report_sparks', r => { log.push(['sparks']); if (opts.sparksFail) return r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: SPARKS }) }); });
     await page.route('**/api/method/ceo_management_insights', r => { log.push(['insights']); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: INSIGHTS }) }); });
@@ -308,15 +310,19 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     await g.$('.cc-tabs [data-tab=signals]').click(); await g.idle();
     let tx = await g.$('.cc-view').innerText();
     assert.match(tx, /Reports & Dashboards[\s\S]*Predictive Alerts[\s\S]*Risks\s*2[\s\S]*Opportunities\s*1[\s\S]*Anomalies\s*1[\s\S]*Recommendations[\s\S]*Action suggestions\s*1[\s\S]*Cost optimisation\s*1/);
-    assert.equal(await g.$('.cc-sig').count(), 6); assert.match(tx, /1 rules could not run: slow_stock/); ok('signals: three pillars with counts, 6 open signals, failed rule named');
+    assert.equal(await g.$('.cc-sig').count(), 7); assert.match(tx, /1 rules could not run: slow_stock/); ok('signals: pillars with counts, 7 open signals, failed rule named');
+    assert.match(tx, /Recommendations[\s\S]*Financial Comments\s*Profitability\s*0\s*Growth\s*0\s*Cash & balance sheet\s*1/); assert.match(tx, /Financial comments\s*1/);
+    await g.$('.cc-pillar-r[data-sig-kind="Financial Comment"]').first().click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); assert.equal(await g.$('.cc-sig.k-financial-comment').count(), 1);
+    assert.match(await g.$('.cc-sig').first().innerText(), /FINANCIAL COMMENT[\s\S]*BSS: customers take 102 days to pay/i); assert.equal(await g.$('.cc-sig [data-sig-assign=s8]').count(), 1); assert.equal(await g.$('.cc-sig [data-sig-justify=s8]').count(), 1);
+    await g.$('.cc-chips [data-sig-kind=""]').click(); await g.idle(); ok('Financial Comments: fourth pillar beside Recommendations, own chip and colour, Assign and Justify');
     await g.$('.cc-pillar-r[data-sig-kind=Risk]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 2); assert.match(await g.$('.cc-sig').first().innerText(), /Gulf Steel[\s\S]*Why:[\s\S]*Suggested: Do something/);
     await g.$('[data-sig-dept]').selectOption('operations'); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); await g.$('[data-sig-dept]').selectOption(''); ok('filters: kind from the pillar, department select');
     await g.$('.cc-sig [data-sig-set="s1|Actioned"]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); assert.ok(g.log.some(x => x[0] === 'signals' && x[1] === 'set_status' && x[2] === 's1' && x[3] === 'Actioned'));
     await g.$('[data-sig-handled]').click(); await g.idle(); assert.match(await g.$('.cc-view').innerText(), /Gulf Steel[\s\S]*Actioned|Actioned[\s\S]*Gulf Steel/); assert.ok(await g.$('[data-sig-set="s1|Open"]').count()); ok('actioned signal leaves the open list, appears under handled with Reopen');
     await g.$('[data-sig-refresh]').click(); await g.idle(); assert.ok(g.log.some(x => x[0] === 'signals' && x[1] === 'refresh')); assert.doesNotMatch(await g.$('.cc-view').innerText(), /could not run/); ok('recalculate calls refresh and shows the new run');
     /* assign: Risk, Opportunity and Anomaly cards only; picture + note go to the chosen employee through Durar Messenger */
-    await g.$('[data-sig-handled]').click(); await g.idle(); await g.$('.cc-chips [data-sig-kind=""]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 6);
-    assert.equal(await g.$('.cc-sig.k-recommendation [data-sig-assign]').count(), 2); assert.equal(await g.$('.cc-sig.k-recommendation [data-sig-justify]').count(), 2); assert.equal(await g.$('[data-sig-assign]').count(), 6); ok('assign and justify: on every open signal, recommendations included');
+    await g.$('[data-sig-handled]').click(); await g.idle(); await g.$('.cc-chips [data-sig-kind=""]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 7);
+    assert.equal(await g.$('.cc-sig.k-recommendation [data-sig-assign]').count(), 2); assert.equal(await g.$('.cc-sig.k-recommendation [data-sig-justify]').count(), 2); assert.equal(await g.$('[data-sig-assign]').count(), 7); ok('assign and justify: on every open signal, recommendations and financial comments included');
     await g.$('[data-sig-assign=s3]').click(); await g.page.waitForTimeout(400);
     assert.ok(await g.$('.sa-modal').isVisible()); assert.ok(await g.$('.sa-modal [data-sa-send]').isDisabled());
     const pic = await g.$('.sa-pic').evaluate(i => ({ w: i.naturalWidth, h: i.naturalHeight })); assert.equal(pic.w, 1200); assert.ok(pic.h > 600 && pic.h < 2400, 'picture height ' + pic.h);
@@ -344,7 +350,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     assert.match(await g.$('.sa-modal [role=alert]').innerText(), /Could not send: Messenger is unavailable/); assert.equal(g.log.filter(x => x[1] === 'messages.send').length, 1);
     g.page.msgrFail = null; await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor(); assert.equal(g.log.filter(x => x[1] === 'messages.send').length, 2); ok('a failed send shows the reason, keeps the popup and can be retried; directory loaded once');
     await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle();
-    assert.equal(await g.$('[data-sig-justify]').count(), 6); const todos = g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').length;
+    assert.equal(await g.$('[data-sig-justify]').count(), 7); const todos = g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').length;
     await g.$('[data-sig-justify=s4]').click(); await g.page.waitForTimeout(300); assert.match(await g.$('.sa-modal h3').innerText(), /Request justification/); assert.match(await g.$('.sa-modal').innerText(), /Nothing is added to their ToDo list/);
     await g.$('.sa-p[data-sa-user="ali@example.com"]').click(); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
     assert.match(g.log.filter(x => x[1] === 'messages.send').pop()[2].body, /^Justification requested by CEO · Anomaly: Supplier bill entered twice\nPlease reply with the reason for this and what you will do about it\./);
@@ -361,27 +367,42 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     const f = await open({ width: 1440, height: 900 }, { signalsFail: true }); await f.idle(); await f.$('.cc-tabs [data-tab=signals]').click(); await f.page.waitForTimeout(1500);
     assert.match(await f.$('.cc-state').first().innerText(), /restricted to the CEO's team/); await f.ctx.close(); ok('signals refused: the server message is shown');
   }
-  /* Finance Dashboard tab (CEO): months, cost centre, currency; KPI cards, Profit & Loss and Balance Sheet from the General Ledger */
+  /* Finance Dashboard tab (CEO): monthly dashboard, then the same for a year / quarter / last 6 months / custom range */
   {
     const g = await open({ width: 1440, height: 1000 }, { roles: ['CEO'] }); await g.idle();
     assert.deepEqual(await g.$('.cc-tabs [role=tab]').evaluateAll(b => b.map(x => x.dataset.tab).slice(3, 6)), ['insights', 'fin', 'reports']); assert.equal(await g.$('.cc-tabs [data-tab=production]').count(), 0); ok('finance: tab sits between Management Insights and Reports (Production tab gone)');
-    await g.$('.cc-tabs [data-tab=fin]').click(); await g.idle();
-    assert.deepEqual(g.log.filter(x => x[0] === 'finance').pop().slice(1, 4), ['2026-10', '2026-09', '']);
-    let tx = await g.$('.fx').innerText();
-    assert.match(tx, /ALL GROUP COMPANIES\s*Finance Dashboard\s*Monthly comparison · Sep 2026 → Oct 2026/);
-    assert.match(tx, /Revenue\s*SAR 6\.7M\s*vs Sep: \+14\.0%/); assert.match(tx, /Gross Margin\s*SAR 2\.12M\s*Margin: 31\.7% \(Sep 33\.4%\)/); assert.match(tx, /Net Profit\s*SAR 1\.32M\s*Margin: 19\.6%/); assert.match(tx, /Cash & Bank\s*SAR 10\.15M\s*vs Sep: \+9\.4%/);
-    ok('finance: KPI cards (revenue, gross margin, net profit, cash & bank) against the comparison month');
-    assert.match(tx, /Profit & Loss[\s\S]*Account\s*Sep 2026\s*Oct 2026\s*Change[\s\S]*Revenue\s*SAR 5,876,071\s*SAR 6,701,180\s*\+SAR 825,110 \(\+14\.0%\)[\s\S]*Gross Profit\s*SAR 1,961,732\s*SAR 2,122,699[\s\S]*Tax & Zakat\s*SAR 410,636\s*SAR 0\.00[\s\S]*Net Profit \/ Loss\s*-?SAR -?(-)?\d/);
-    assert.match(tx, /Balance Sheet[\s\S]*Cash & Bank[\s\S]*Total Assets\s*SAR 48,778,423\s*SAR 49,648,723[\s\S]*Total Liabilities[\s\S]*Total Equity\s*SAR 32,052,104\s*SAR 33,368,355/); assert.match(tx, /ERP source: General Ledger/);
-    assert.match(tx, /not eliminated/); ok('finance: Profit & Loss and Balance Sheet, comparison vs reporting month with change');
-    assert.equal(await g.$('.fx-tbl').nth(0).locator('tr', { hasText: 'Expenses' }).locator('td').nth(2).getAttribute('class'), 'cc-pos'); ok('lower expenses read as good news (green)');
-    const before = g.log.filter(x => x[0] === 'finance').length; await g.$('[data-fx=cur]').selectOption('USD'); await g.idle();
-    assert.equal(g.log.filter(x => x[0] === 'finance').length, before); tx = await g.$('.fx').innerText(); assert.match(tx, /Revenue\s*USD 1\.78M/); assert.match(tx, /1 USD = 3\.755 SAR \(Currency Exchange, 2025-08-14\)/); ok('currency: converted in place with the ERP rate, shown under the figures');
-    await g.$('[data-fx=cc]').selectOption('CSD - STEEL - DMG'); await g.idle(); assert.equal(g.log.filter(x => x[0] === 'finance').pop()[3], 'CSD - STEEL - DMG'); assert.match(await g.$('.fx').innerText(), /Profit & Loss only/);
-    await g.$('[data-fx=month]').selectOption('2026-11'); await g.idle(); assert.deepEqual(g.log.filter(x => x[0] === 'finance').pop().slice(1, 4), ['2026-11', '2026-09', 'CSD - STEEL - DMG']); ok('cost centre and months reload; the cost centre note appears');
+    await g.$('.cc-tabs [data-tab=fin]').click(); await g.idle(); await g.page.waitForTimeout(300);
+    const last = k => g.log.filter(x => x[0] === k).pop();
+    assert.deepEqual(last('finance').slice(1, 4), ['2026-10', '2026-09', '']);
+    const top = () => g.$('.fx').first().innerText(), bottom = () => g.$('.fx-p').innerText();
+    let tx = await top();
+    assert.match(tx, /BS - P&L compare\s*All group companies · Monthly comparison · Sep 2026 → Oct 2026/);
+    assert.match(tx, /Revenue · Oct 2026\s*SAR 6\.7M\s*vs Sep: \+14\.0%/); assert.match(tx, /Gross Margin\s*SAR 2\.12M\s*Margin 31\.7% · Sep 33\.4%/); assert.match(tx, /Net Profit\s*SAR 1\.32M\s*Margin 19\.6%/); assert.match(tx, /Cash & Bank\s*SAR 10\.15M\s*vs Sep: \+9\.4%/);
+    ok('monthly: KPI cards (revenue, gross margin, net profit, cash & bank) against the comparison month');
+    assert.match(tx, /Profit & Loss[\s\S]*Account\s*Sep 2026\s*Oct 2026\s*Change[\s\S]*Revenue\s*SAR 5,876,071\s*SAR 6,701,180\s*\+SAR 825,110\s*\+14\.0%[\s\S]*Gross Profit\s*SAR 1,961,732\s*SAR 2,122,699[\s\S]*Tax & Zakat\s*SAR 410,636\s*SAR 0\.00/);
+    assert.match(tx, /Balance Sheet[\s\S]*Total Assets\s*SAR 48,778,423\s*SAR 49,648,723[\s\S]*Total Equity\s*SAR 32,052,104\s*SAR 33,368,355/); assert.match(tx, /ERP source: General Ledger/); assert.match(tx, /not eliminated/);
+    assert.equal(await g.$('.fx').first().locator('.cc-panel').count(), 2); assert.equal(await g.$('.fx').first().locator('.cc-kpi').count(), 4); ok('monthly: Profit & Loss and Balance Sheet in the block\'s own panels and cards');
+    assert.match(await g.$('.fx-table').first().locator('tr', { hasText: 'Expenses' }).locator('td').nth(3).getAttribute('class'), /cc-pos/); ok('lower expenses read as good news (green)');
+    let before = g.log.filter(x => x[0] === 'finance').length; await g.$('[data-fx=cur]').selectOption('USD'); await g.idle();
+    assert.equal(g.log.filter(x => x[0] === 'finance').length, before); assert.match(await top(), /Revenue · Oct 2026\s*USD 1\.78M/); assert.match(await top(), /1 USD = 3\.755 SAR \(Currency Exchange, 2025-08-14\)/); ok('currency: converted in place with the ERP rate, shown under the figures');
+    await g.$('[data-fx=cc]').selectOption('CSD - STEEL - DMG'); await g.idle(); assert.equal(last('finance')[3], 'CSD - STEEL - DMG'); assert.match(await top(), /Profit & Loss only/); ok('cost centre reloads; the cost centre note appears');
+    /* the second dashboard */
+    assert.deepEqual(last('range').slice(1, 5), ['2026-01-01', '2026-11-17', '2025-01-01', '2025-11-17']);
+    tx = await bottom(); assert.match(tx, /BS - P&L compare · Yearly\s*All group companies · 2025 \(to 2025-11-17\) → 2026 \(to 2026-11-17\)/); assert.match(tx, /Revenue · 2026 \(to 2026-11-17\)\s*SAR 6\.7M\s*vs 2025/);
+    assert.match(tx, /Account\s*2025 \(to 2025-11-17\)\s*2026 \(to 2026-11-17\)\s*Change/); assert.match(tx, /SAR 6\.7M/); ok('yearly: current year to date against the same days of last year, below the monthly dashboard');
+    await g.$('[data-fp=year]').selectOption('2025'); await g.$('[data-fp=cyear]').selectOption('2024'); await g.idle(); await g.page.waitForTimeout(200); assert.deepEqual(last('range').slice(1, 5), ['2025-01-01', '2025-12-31', '2024-01-01', '2024-12-31']); ok('a past year is whole');
+    await g.$('[data-fp=type]').selectOption('quarter'); await g.idle(); await g.page.waitForTimeout(200); assert.deepEqual(last('range').slice(1, 5), ['2026-07-01', '2026-09-30', '2026-04-01', '2026-06-30']); assert.match(await bottom(), /Quarterly[\s\S]*Q2 2026 → Q3 2026/);
+    await g.$('[data-fp=q]').selectOption('2026-Q4'); await g.idle(); await g.page.waitForTimeout(200); assert.deepEqual(last('range').slice(1, 5), ['2026-10-01', '2026-11-17', '2026-04-01', '2026-05-18']); ok('quarterly: last complete quarter against the one before; the current quarter is cut at today on both sides');
+    await g.$('[data-fp=type]').selectOption('6m'); await g.idle(); await g.page.waitForTimeout(200); assert.deepEqual(last('range').slice(1, 5), ['2026-05-01', '2026-10-31', '2025-11-01', '2026-04-30']); assert.match(await bottom(), /Last 6 months[\s\S]*Nov 2025 – Apr 2026 → May 2026 – Oct 2026/); ok('last 6 months: the six complete months against the six before');
+    await g.$('[data-fp=type]').selectOption('custom'); await g.idle(); await g.page.waitForTimeout(200); assert.deepEqual(last('range').slice(1, 5), ['2026-01-01', '2026-11-17', '2025-01-01', '2025-11-17']);
+    await g.$('[data-fp=from]').fill('2026-03-01'); await g.$('[data-fp=from]').dispatchEvent('change'); await g.idle(); await g.page.waitForTimeout(200); assert.equal(last('range')[1], '2026-03-01');
+    before = g.log.filter(x => x[0] === 'range').length; await g.$('[data-fp=to]').fill('2026-02-01'); await g.$('[data-fp=to]').dispatchEvent('change'); await g.page.waitForTimeout(300);
+    assert.equal(g.log.filter(x => x[0] === 'range').length, before); assert.match(await bottom(), /Choose a start and an end date for both periods/); ok('custom range: four dates; an end before the start is explained, not sent');
+    await g.$('[data-fp=to]').fill('2026-06-30'); await g.$('[data-fp=to]').dispatchEvent('change'); await g.idle(); await g.page.waitForTimeout(200);
+    await g.$('[data-fp=cur]').selectOption('AED'); await g.idle(); assert.match(await bottom(), /AED/); assert.match(await top(), /USD/); ok('the second dashboard has its own cost centre and currency');
     assert.ok(await g.noOverflow()); await shot(g.page, 'finance-1440'); assert.deepEqual(g.errors, []); await g.ctx.close();
-    for (const [w, n, dark] of [[390, 'finance-390'], [1000, 'finance-1000'], [1440, 'finance-dark-1440', true]]) { const v = await open({ width: w, height: 900 }, { roles: ['CEO'], dark }); await v.idle(); await v.$('.cc-tabs [data-tab=fin]').click(); await v.idle(); assert.ok(await v.noOverflow()); await shot(v.page, n); assert.deepEqual(v.errors, []); await v.ctx.close(); }
-    ok('finance: no overflow at 390px, dark theme');
+    for (const [w, n, dark] of [[390, 'finance-390'], [1000, 'finance-1000'], [1440, 'finance-dark-1440', true]]) { const v = await open({ width: w, height: 900 }, { roles: ['CEO'], dark }); await v.idle(); await v.$('.cc-tabs [data-tab=fin]').click(); await v.idle(); await v.page.waitForTimeout(300); assert.ok(await v.noOverflow()); await shot(v.page, n); assert.deepEqual(v.errors, []); await v.ctx.close(); }
+    ok('finance: no overflow at 390px and 1000px, dark theme');
   }
   /* Management Insights + Reports: CEO role only */
   {

@@ -1,5 +1,5 @@
 # Server Script · type API · method: ceo_signals        (CEO Command Centre v2 · "Signals" tab)
-# Rule-based (no AI) risks, opportunities, anomalies and recommendations. Every signal stores the rule and the actual
+# Rule-based (no AI) risks, opportunities, anomalies, recommendations and financial comments (General Ledger, per company). Every signal stores the rule and the actual
 # numbers behind it in "explanation", so the CEO can see why it fired.
 #   action=list        signals to show (Open / Seen, plus Actioned / Dismissed in the last 30 days); recalculates first
 #                      when the last run is older than CFG["stale_hours"]
@@ -537,6 +537,212 @@ def c_quote_discipline():
 
 
 # ------------------------------------------------------------------ run and store
+# ── Financial comments: General Ledger per company, the same figures as the "BS - P&L compare" tab (server script ceo_finance).
+# The last complete month against the month before, and the year to date against the same period last year.
+# Revenue = Income; cost of sales = Cost of Goods Sold accounts / "Cost of Sale" groups; tax & zakat = zakat / tax-on-profit
+# expense accounts; expenses = the rest. Balance sheet = ledger balances at each month end.
+FIN = {"min_revenue": 100000, "margin_drop_pts": 3, "revenue_ytd_down": -10, "revenue_ytd_up": 15, "cogs_gap_pts": 5,
+       "expense_jump": 1.25, "expense_jump_min": 100000, "cash_drop": -15, "cash_drop_min": 500000, "dso_up_days": 10, "dso_min": 45,
+       "inventory_up": 10, "inventory_up_min": 1000000, "leverage": 1.0, "net_margin_drop_pts": 3}
+
+
+def fin_months():
+    mf = U.get_first_day(U.add_months(today, -1))
+    out = [mf]
+    for i in range(1, 4):
+        out.append(U.get_first_day(U.add_months(mf, -i)))
+    return out
+
+
+MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+# date.strftime imports a module inside, which the Server Script sandbox refuses
+def mlabel(dt):
+    return MON[dt.month - 1] + " " + str(dt.year)
+
+
+def pct_txt(v):
+    return ("+" if v > 0 else "") + str(round(v, 1)) + "%"
+
+
+def c_financial():
+    ms = fin_months()
+    mf = ms[0]
+    mt = U.get_last_day(mf)
+    pt = U.get_last_day(ms[1])
+    yf = U.getdate(str(mf.year) + "-01-01")
+    lyf = U.getdate(str(mf.year - 1) + "-01-01")
+    lyt = U.add_years(mt, -1)
+    mon = mlabel(mf)
+    pmon = mlabel(ms[1])
+    P = {"m0": str(mf), "mt": str(mt), "m1": str(ms[1]), "m2": str(ms[2]), "m3": str(ms[3]), "pt": str(pt), "yf": str(yf), "lyf": str(lyf), "lyt": str(lyt)}
+    groups = sql("select company, lft, rgt, lower(account_name) as n from `tabAccount` where is_group = 1 and root_type = 'Expense'")
+    cogs_g = [g for g in groups if "cost of sale" in g.n or "cost of goods" in g.n]
+    tax_g = [g for g in groups if "zak" in g.n or "tax on profit" in g.n or "tax or zak" in g.n]
+
+    def inside(a, gs):
+        for g in gs:
+            if g.company == a.company and a.lft > g.lft and a.rgt < g.rgt:
+                return True
+        return False
+
+    acc = {}
+    for a in sql("select name, company, lft, rgt, root_type, account_type, lower(account_name) as n from `tabAccount` where is_group = 0"):
+        line = ""
+        if a.root_type == "Income":
+            line = "revenue"
+        elif a.root_type == "Expense":
+            if a.account_type == "Cost of Goods Sold" or inside(a, cogs_g):
+                line = "cogs"
+            elif inside(a, tax_g) or "zak" in a.n or "tax on profit" in a.n:
+                line = "tax"
+            else:
+                line = "expenses"
+        acc[a.name] = {"root": a.root_type, "type": a.account_type or "", "line": line}
+    cos = {}
+
+    def co(c):
+        if c not in cos:
+            z = {}
+            for k in ["m", "p", "q", "r3", "y", "ly"]:
+                z[k] = {"revenue": 0.0, "cogs": 0.0, "expenses": 0.0, "tax": 0.0}
+            for k in ["bm", "bp"]:
+                z[k] = {"cash": 0.0, "receivables": 0.0, "inventory": 0.0, "liabilities": 0.0, "equity": 0.0}
+            cos[c] = z
+        return cos[c]
+
+    # P&L: m = last month, p = month before, q = the 3 months before last month, r3 = the last 3 months, y = YTD, ly = same period last year
+    for r in sql("""select company, account,
+            sum(case when posting_date between %(m0)s and %(mt)s then debit - credit else 0 end) as m,
+            sum(case when posting_date between %(m1)s and %(pt)s then debit - credit else 0 end) as p,
+            sum(case when posting_date >= %(m3)s and posting_date < %(m0)s then debit - credit else 0 end) as q,
+            sum(case when posting_date >= %(m2)s and posting_date <= %(mt)s then debit - credit else 0 end) as r3,
+            sum(case when posting_date between %(yf)s and %(mt)s then debit - credit else 0 end) as y,
+            sum(case when posting_date between %(lyf)s and %(lyt)s then debit - credit else 0 end) as ly
+            from `tabGL Entry` where is_cancelled = 0 and voucher_type != 'Period Closing Voucher' and posting_date between %(lyf)s and %(mt)s
+            group by company, account""", P):
+        a = acc.get(r.account)
+        if not a or not a["line"]:
+            continue
+        z = co(r.company)
+        sign = -1.0 if a["line"] == "revenue" else 1.0
+        for k in ["m", "p", "q", "r3", "y", "ly"]:
+            z[k][a["line"]] = z[k][a["line"]] + sign * num(r.get(k))
+    # balance sheet at the two month ends
+    for r in sql("""select company, account, sum(debit - credit) as bm, sum(case when posting_date <= %(pt)s then debit - credit else 0 end) as bp
+            from `tabGL Entry` where is_cancelled = 0 and posting_date <= %(mt)s group by company, account""", P):
+        a = acc.get(r.account)
+        if not a:
+            continue
+        z = co(r.company)
+        for k in ["bm", "bp"]:
+            v = num(r.get(k))
+            b = z[k]
+            if a["root"] == "Asset":
+                if a["type"] in ["Bank", "Cash"]:
+                    b["cash"] = b["cash"] + v
+                elif a["type"] == "Receivable":
+                    b["receivables"] = b["receivables"] + v
+                elif a["type"] == "Stock":
+                    b["inventory"] = b["inventory"] + v
+            elif a["root"] == "Liability":
+                b["liabilities"] = b["liabilities"] - v
+            elif a["root"] in ["Equity", "Income", "Expense"]:
+                b["equity"] = b["equity"] - v
+    abbr = {}
+    for c in frappe.get_all("Company", fields=["name", "abbr"]):
+        abbr[c.name] = c.abbr or c.name
+
+    def gp(x):
+        return x["revenue"] - x["cogs"]
+
+    def net(x):
+        return gp(x) - x["expenses"] - x["tax"]
+
+    def margin(v, x):
+        return 100.0 * v / x["revenue"] if x["revenue"] else None
+
+    def growth(a, b):
+        return 100.0 * (b - a) / abs(a) if a else None
+
+    for c in cos:
+        z = cos[c]
+        m = z["m"]
+        p = z["p"]
+        y = z["y"]
+        ly = z["ly"]
+        bm = z["bm"]
+        bp = z["bp"]
+        n = abbr.get(c) or c
+        if m["revenue"] < FIN["min_revenue"] and y["revenue"] < FIN["min_revenue"]:
+            continue
+        # profitability
+        gm = margin(gp(m), m)
+        gpv = margin(gp(p), p)
+        if gm is not None and gpv is not None and p["revenue"] >= FIN["min_revenue"] and m["revenue"] >= FIN["min_revenue"] and gpv - gm >= FIN["margin_drop_pts"]:
+            emit(c, "Financial Comment", "fin_margin_drop", "finance", n + ": gross margin fell to " + str(round(gm, 1)) + "% in " + mon,
+                 "Gross margin " + str(round(gm, 1)) + "% in " + mon + " against " + str(round(gpv, 1)) + "% in " + pmon + " (revenue " + sar(m["revenue"]) + ", cost of sales " + sar(m["cogs"]) + ").",
+                 40 + (gpv - gm) * 5, "Review selling prices and purchase costs of the largest items sold this month.", "Finance Manager / Sales", "Company", c, gm, gpv, c)
+        if m["revenue"] >= FIN["min_revenue"] and net(m) < 0:
+            emit(c, "Financial Comment", "fin_net_loss", "finance", n + ": net loss of " + sar(-net(m)) + " in " + mon,
+                 "Revenue " + sar(m["revenue"]) + ", cost of sales " + sar(m["cogs"]) + ", expenses " + sar(m["expenses"]) + ", tax & zakat " + sar(m["tax"]) + ". " + pmon + " result: " + sar(net(p)) + ".",
+                 60 + min(40, -net(m) / max(m["revenue"], 1) * 100), "Find which cost line moved: compare the month in BS - P&L compare.", "Finance Manager", "Company", c, net(m), net(p), c)
+        ny = margin(net(y), y)
+        nly = margin(net(ly), ly)
+        if ny is not None and nly is not None and ly["revenue"] >= FIN["min_revenue"] and nly - ny >= FIN["net_margin_drop_pts"]:
+            emit(c, "Financial Comment", "fin_net_margin_ytd", "finance", n + ": net margin " + str(round(ny, 1)) + "% this year, " + str(round(nly, 1)) + "% last year",
+                 "Year to date " + mon + ": net profit " + sar(net(y)) + " on revenue " + sar(y["revenue"]) + "; same period last year " + sar(net(ly)) + " on " + sar(ly["revenue"]) + ".",
+                 40 + (nly - ny) * 4, "Look at which costs grew faster than revenue this year.", "Finance Manager", "Company", c, ny, nly, c)
+        rg = growth(ly["revenue"], y["revenue"])
+        cg = growth(ly["cogs"], y["cogs"])
+        if rg is not None and cg is not None and ly["revenue"] >= FIN["min_revenue"] and cg - rg >= FIN["cogs_gap_pts"]:
+            emit(c, "Financial Comment", "fin_cogs_vs_revenue", "finance", n + ": cost of sales up " + pct_txt(cg) + ", revenue " + pct_txt(rg) + " this year",
+                 "Year to date " + mon + " against the same period last year: cost of sales " + sar(ly["cogs"]) + " → " + sar(y["cogs"]) + ", revenue " + sar(ly["revenue"]) + " → " + sar(y["revenue"]) + ".",
+                 40 + (cg - rg) * 2, "Check supplier prices and discounts given; margins are being squeezed.", "Procurement / Sales", "Company", c, cg, rg, c)
+        base = z["q"]["expenses"] / 3.0
+        if base > 0 and m["expenses"] >= FIN["expense_jump"] * base and m["expenses"] - base >= FIN["expense_jump_min"]:
+            emit(c, "Financial Comment", "fin_expense_jump", "finance", n + ": expenses " + sar(m["expenses"]) + " in " + mon + ", " + str(round(m["expenses"] / base, 1)) + "× the usual",
+                 "Operating expenses (excluding cost of sales and tax) against an average of " + sar(base) + " a month over the 3 months before.",
+                 35 + min(60, (m["expenses"] / base - 1) * 60), "Open the expense accounts that grew in the General Ledger.", "Finance Manager", "Company", c, m["expenses"], base, c)
+        # growth
+        if rg is not None and ly["revenue"] >= FIN["min_revenue"]:
+            if rg <= FIN["revenue_ytd_down"]:
+                emit(c, "Financial Comment", "fin_revenue_ytd", "finance", n + ": revenue " + pct_txt(rg) + " this year",
+                     "Year to date " + mon + ": " + sar(y["revenue"]) + " against " + sar(ly["revenue"]) + " in the same period last year.",
+                     40 + min(60, -rg * 1.5), "Review the customers and divisions behind the drop.", "Sales Manager", "Company", c, y["revenue"], ly["revenue"], c)
+            elif rg >= FIN["revenue_ytd_up"]:
+                emit(c, "Financial Comment", "fin_revenue_ytd", "finance", n + ": revenue " + pct_txt(rg) + " this year",
+                     "Year to date " + mon + ": " + sar(y["revenue"]) + " against " + sar(ly["revenue"]) + " in the same period last year. Gross margin " + str(round(margin(gp(y), y) or 0, 1)) + "%.",
+                     30 + min(50, rg), "Keep stock and collections in step with the growth.", "Sales / Finance", "Company", c, y["revenue"], ly["revenue"], c)
+        # cash and balance sheet
+        cgr = growth(bp["cash"], bm["cash"])
+        if cgr is not None and bp["cash"] > 0 and cgr <= FIN["cash_drop"] and bp["cash"] - bm["cash"] >= FIN["cash_drop_min"]:
+            emit(c, "Financial Comment", "fin_cash_drop", "finance", n + ": cash & bank down " + pct_txt(cgr) + " in " + mon,
+                 sar(bp["cash"]) + " at the end of " + pmon + " → " + sar(bm["cash"]) + " at the end of " + mon + ". Receivables " + sar(bm["receivables"]) + ".",
+                 45 + min(55, -cgr), "Plan collections and payments for the coming weeks.", "Finance Manager", "Company", c, bm["cash"], bp["cash"], c)
+        r3 = z["r3"]["revenue"]
+        q3 = z["q"]["revenue"]
+        if r3 > 0 and q3 > 0:
+            dso = bm["receivables"] / (r3 / 91.0)
+            dso_p = bp["receivables"] / (q3 / 91.0)
+            if dso >= FIN["dso_min"] and dso - dso_p >= FIN["dso_up_days"]:
+                emit(c, "Financial Comment", "fin_dso_up", "finance", n + ": customers take " + str(int(round(dso))) + " days to pay (" + str(int(round(dso_p))) + " a month ago)",
+                     "Receivables " + sar(bm["receivables"]) + " against revenue of " + sar(z["r3"]["revenue"]) + " in the last 3 months; a month earlier " + sar(bp["receivables"]) + " against " + sar(q3) + ".",
+                     40 + min(60, (dso - dso_p) * 2), "Chase the oldest invoices and review credit limits.", "Credit Controller", "Company", c, dso, dso_p, c)
+        ig = growth(bp["inventory"], bm["inventory"])
+        rmg = growth(p["revenue"], m["revenue"])
+        if ig is not None and bp["inventory"] > 0 and ig >= FIN["inventory_up"] and bm["inventory"] - bp["inventory"] >= FIN["inventory_up_min"] and (rmg is None or rmg <= 0):
+            emit(c, "Financial Comment", "fin_inventory_build", "finance", n + ": inventory up " + pct_txt(ig) + " while revenue " + (pct_txt(rmg) if rmg is not None else "is flat"),
+                 "Stock " + sar(bp["inventory"]) + " → " + sar(bm["inventory"]) + " (" + pmon + " → " + mon + "); revenue " + sar(p["revenue"]) + " → " + sar(m["revenue"]) + ".",
+                 40 + min(60, ig * 2), "Slow purchasing of slow-moving items until sales catch up.", "Procurement / Stores", "Company", c, bm["inventory"], bp["inventory"], c)
+        if bm["equity"] <= 0 or bm["liabilities"] / bm["equity"] >= FIN["leverage"]:
+            lev = bm["liabilities"] / bm["equity"] if bm["equity"] > 0 else None
+            emit(c, "Financial Comment", "fin_leverage", "finance", n + ": " + ("equity is negative" if lev is None else "liabilities " + str(round(lev, 2)) + "× equity"),
+                 "At the end of " + mon + ": total liabilities " + sar(bm["liabilities"]) + ", total equity " + sar(bm["equity"]) + " (a month earlier " + sar(bp["liabilities"]) + " / " + sar(bp["equity"]) + ").",
+                 90 if lev is None else 40 + min(50, (lev - 1) * 40), "Review borrowing, supplier credit and amounts due to group companies.", "Finance Manager / CEO", "Company", c, lev, None, c)
+
+
 def run_all():
     safe("customers", sales_people)
     safe("ar", load_ar)
@@ -545,7 +751,7 @@ def run_all():
                  ["credit_increase", o_credit], ["slow_stock", o_old_stock], ["daily_band", a_daily], ["price_leak", a_prices], ["duplicate_bill", a_dup_bills],
                  ["expense_spike", a_expenses], ["credit_note_spike", a_credit_notes], ["manual_journal", a_journals], ["collection_calls", c_call_list],
                  ["credit_hold", c_credit_hold], ["reorder_list", c_reorder], ["todo_backlog", c_todo], ["supplier_price_gap", c_supplier_prices],
-                 ["expense_growth", c_expense_growth], ["quote_followup", c_quote_discipline]]:
+                 ["expense_growth", c_expense_growth], ["quote_followup", c_quote_discipline], ["financial", c_financial]]:
         safe(spec[0], spec[1])
     existing = {}
     for r in frappe.get_all("CEO Signal", fields=["name", "signal_key", "status"], limit_page_length=0):

@@ -1,13 +1,14 @@
 # Server Script · type API · method: ceo_finance        (CEO Command Centre v2 · "Finance" tab)
-# Monthly finance dashboard from the General Ledger: a reporting month against a comparison month. Read-only.
+# Finance dashboard from the General Ledger: a reporting month against a comparison month, or (period=range) any reporting
+# date range against a comparison range (years, quarters, last 6 months, custom: worked out by the block). Read-only.
 # Filters: company (toolbar; all companies when empty, every company is SAR, intercompany not eliminated), cost centre
 # (Profit & Loss only, with its sub cost centres). Amounts are returned in SAR; the block converts with the rates returned.
 #   Revenue      : Income accounts, credit - debit.
 #   Cost of sales: Expense accounts of type Cost of Goods Sold or under a group named "Cost of Sale(s)" / "Cost of Goods".
 #   Tax & Zakat  : Expense accounts under a group named like "Zakat" / "Tax or Zakath" / "Tax on profit", or so named.
 #   Expenses     : every other Expense account.  Gross profit = revenue - cost of sales; net = gross - expenses - tax & zakat.
-#   Period Closing Vouchers are left out of the monthly P&L (they only move the year's result into equity).
-#   Balance sheet at each month end (GL Entries up to that date, cancelled ones excluded):
+#   Period Closing Vouchers are left out of the P&L (they only move the year's result into equity).
+#   Balance sheet at the end of each period (GL Entries up to that date, cancelled ones excluded):
 #     Cash & bank (account type Bank / Cash), Receivables (Receivable), Inventory (Stock), Total assets (root Asset),
 #     Payables (Payable), Total liabilities (root Liability), Total equity (root Equity + income - expense not yet closed).
 # Sandbox rules (live Server Script): no tuple unpacking, no augmented assignment, no names or keys starting with "_".
@@ -29,11 +30,34 @@ def month_arg(v, fallback):
     return U.getdate(v + "-01")
 
 
-last_full = U.get_first_day(U.add_months(today, -1))
-rf = month_arg(fd.get("month"), last_full)
-cf = month_arg(fd.get("compare"), U.get_first_day(U.add_months(rf, -1)))
-rt = U.get_last_day(rf)
-ct = U.get_last_day(cf)
+def date_arg(v):
+    try:
+        return U.getdate(v) if v else None
+    except Exception:
+        return None
+
+
+period = "range" if fd.get("period") == "range" else "month"
+if period == "range":
+    # any two date ranges (the block works out years, quarters, the last 6 months and custom ranges)
+    rf = date_arg(fd.get("from_date"))
+    rt = date_arg(fd.get("to_date"))
+    cf = date_arg(fd.get("compare_from"))
+    ct = date_arg(fd.get("compare_to"))
+    if not (rf and rt and cf and ct) or rf > rt or cf > ct:
+        frappe.throw("Choose a start and an end date for both periods.")
+    if rt > today:
+        rt = today
+    if ct > today:
+        ct = today
+    if U.date_diff(rt, rf) > 3700 or U.date_diff(ct, cf) > 3700:
+        frappe.throw("A period can be at most 10 years.")
+else:
+    last_full = U.get_first_day(U.add_months(today, -1))
+    rf = month_arg(fd.get("month"), last_full)
+    cf = month_arg(fd.get("compare"), U.get_first_day(U.add_months(rf, -1)))
+    rt = U.get_last_day(rf)
+    ct = U.get_last_day(cf)
 company = fd.get("company") or ""
 cost_center = fd.get("cost_center") or ""
 if company and not frappe.db.exists("Company", company):
@@ -147,5 +171,7 @@ for k in sorted(rates.keys()):
 
 ccs = [r.name for r in sql("select name from `tabCost Center` where is_group = 0 and disabled = 0" + (" and company = %(co)s" if company else "") + " order by name", P)]
 
-frappe.response["message"] = {"asof": str(today), "company": company, "cost_center": cost_center, "report": {"month": str(rf)[:7], "from": str(rf), "to": str(rt)},
-                              "compare": {"month": str(cf)[:7], "from": str(cf), "to": str(ct)}, "pl": pl, "bs": bs, "currencies": currencies, "cost_centers": ccs}
+KEY = 10 if period == "range" else 7
+frappe.response["message"] = {"asof": str(today), "period": period, "company": company, "cost_center": cost_center,
+                              "report": {"month": str(rf)[:KEY], "from": str(rf), "to": str(rt)},
+                              "compare": {"month": str(cf)[:KEY], "from": str(cf), "to": str(ct)}, "pl": pl, "bs": bs, "currencies": currencies, "cost_centers": ccs}

@@ -133,6 +133,7 @@
     'Sales by item department': 'المبيعات حسب قسم الصنف', 'Open order backlog': 'الطلبات المفتوحة', 'Open quotation backlog': 'عروض الأسعار المفتوحة', 'Latest plan per salesperson': 'أحدث خطة لكل مندوب',
     'Views from CEO Command Center v1, read from the same server scripts. Follows the period and company filters': 'عروض من مركز القيادة الإصدار الأول، من نفس سكربتات الخادم. تتبع فلاتر الفترة والشركة',
     'this view shows current balances as of today': 'يعرض هذا العرض الأرصدة الحالية حتى اليوم', 'No records in this scope.': 'لا توجد سجلات في هذا النطاق.', 'Next': 'التالي', 'Page': 'صفحة' });
+  Object.assign(AR, { 'Financial Comments': 'تعليقات مالية', 'Financial comments': 'تعليقات مالية', 'Financial Comment': 'تعليق مالي', 'Profitability': 'الربحية', 'Growth': 'النمو', 'Cash & balance sheet': 'النقد والميزانية' });
   Object.assign(AR, { 'Signals': 'المؤشرات', 'Reports & Dashboards': 'التقارير ولوحات المعلومات', 'Predictive Alerts': 'تنبيهات استباقية', 'Recommendations': 'التوصيات', 'Real-time insights': 'رؤى لحظية',
     'Department reports': 'تقارير الأقسام', 'Executive dashboard': 'لوحة الإدارة التنفيذية', 'Report library': 'مكتبة التقارير', 'Risks': 'المخاطر', 'Opportunities': 'الفرص', 'Anomalies': 'الحالات الشاذة',
     'Action suggestions': 'إجراءات مقترحة', 'Process improvements': 'تحسين الإجراءات', 'Cost optimisation': 'تحسين التكاليف', 'Risk': 'مخاطرة', 'Opportunity': 'فرصة', 'Anomaly': 'حالة شاذة', 'Recommendation': 'توصية',
@@ -220,7 +221,7 @@
   /* Management Insights and Reports (CEO and Finance Manager): the tabs are shown to those roles, and ceo_management_insights checks the
      role again on the server. Reports is a static list of ERP reports; each report keeps its own ERP role permissions. */
   const isCEO = () => ((window.frappe && frappe.user_roles) || []).some(r => r === 'CEO' || r === 'Finance Manager');
-  const EXTRA_TABS = () => (isCEO() ? [['insights', 'Management Insights'], ['fin', 'Finance Dashboard'], ['reports', 'Reports']] : []);
+  const EXTRA_TABS = () => (isCEO() ? [['insights', 'Management Insights'], ['fin', 'BS - P&L compare'], ['reports', 'Reports']] : []);
   const REPORT_LINKS = [["Management reports", "Report", "Monthly Sales Report - Individual"], ["Management reports", "Report", "Customer Payment History"], ["Management reports", "Report", "Brand wise Target"], ["Management reports", "DocType", "Weekly Sales Report"], ["Management reports", "DocType", "Sales person weekly collection - Invoice wise"], ["Management reports", "Report", "PO Analysis Report - SYSS"], ["Management reports", "Report", "Approvals Report"], ["Management reports", "Report", "CR Expiry Report"], ["Management reports", "Report", "Inventory Replenishment Report 2026"], ["Management reports", "Report", "Submittals Report"], ["Management reports", "Report", "Facility Rent Expiry Report"], ["Sales, targets & collections", "Dashboard", "Collection Analysis Dashboard"], ["Sales, targets & collections", "Report", "ERP Employees Activity Reports copy"], ["Sales, targets & collections", "Report", "Daily Visits Task Report"], ["Sales, targets & collections", "Report", "DM sales Reports All Locations % Wise"], ["Sales, targets & collections", "Report", "Salesperson Attendance Today"], ["Sales, targets & collections", "Dashboard", "Department Wise Revenue breakdown"], ["Sales, targets & collections", "Report", "Sales Report - Department wise"], ["Sales, targets & collections", "Report", "Sales Report - Department wise Dated"], ["Sales, targets & collections", "Report", "Sales Vs Target VS Collection Analysis Manual Date"], ["Sales, targets & collections", "Report", "DM Sales Report - Monthlyyy"], ["Sales, targets & collections", "Report", "DM - Outstanding - As Per Submitted Days and Payment Terms - Due Date"], ["Sales, targets & collections", "Report", "Sales Vs Target VS Collection Analysis"], ["Sales, targets & collections", "Report", "DM - Outstanding - As Per Submitted Days and Payment Terms - Posting Date"], ["Sales, targets & collections", "Report", "DM Sales Report - Month Wise"], ["Sales, targets & collections", "Report", "Weekly Collection Invoice Summary Report"]];
   /* Report card previews: one small series per card (server script ceo_report_sparks). The links still work if it fails. */
   const REPORT_SPARK = { 'Monthly Sales Report - Individual': 'sales_m', 'Customer Payment History': 'receipts_w', 'Brand wise Target': 'target_m', 'Weekly Sales Report': 'sales_w',
@@ -684,12 +685,15 @@
 
   /* ───────── Department tab ───────── */
   /* ───────── Signals: rule-based alerts and recommendations (server script ceo_signals, DocType CEO Signal) ───────── */
-  const SIG_KINDS = [['Risk', 'Risks'], ['Opportunity', 'Opportunities'], ['Anomaly', 'Anomalies'], ['Recommendation', 'Recommendations']];
-  const SIG_GROUP = { collection_calls: 'Action suggestions', credit_hold: 'Action suggestions', reorder_list: 'Action suggestions', todo_backlog: 'Process improvements', quote_followup: 'Process improvements', supplier_price_gap: 'Cost optimisation', expense_growth: 'Cost optimisation' };
+  const SIG_KINDS = [['Risk', 'Risks'], ['Opportunity', 'Opportunities'], ['Anomaly', 'Anomalies'], ['Recommendation', 'Recommendations'], ['Financial Comment', 'Financial comments']];
+  const SIG_GROUP = { collection_calls: 'Action suggestions', credit_hold: 'Action suggestions', reorder_list: 'Action suggestions', todo_backlog: 'Process improvements', quote_followup: 'Process improvements', supplier_price_gap: 'Cost optimisation', expense_growth: 'Cost optimisation',
+    fin_margin_drop: 'Profitability', fin_net_loss: 'Profitability', fin_net_margin_ytd: 'Profitability', fin_cogs_vs_revenue: 'Profitability', fin_expense_jump: 'Profitability',
+    fin_revenue_ytd: 'Growth', fin_cash_drop: 'Cash & balance sheet', fin_dso_up: 'Cash & balance sheet', fin_inventory_build: 'Cash & balance sheet', fin_leverage: 'Cash & balance sheet' };
   const SIG_DEPT = { sales: 'Sales', finance: 'Finance', procurement: 'Procurement', operations: 'Operations', people: 'People & Admin', it: 'IT & Assets', legal: 'Legal' };
   const SIG_SVG = {
     reports: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V12M10 20V8M15 20V4M20 20v-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>',
     alerts: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg>',
+    fin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M6 16l4-5 3 3 5-7M15 7h3v3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     recs: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3zM12 0v1M3 9H2M22 9h-1M5 3l.8.8M19 3l-.8.8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>'
   };
   const sigOpen = s => s.status === 'Open' || s.status === 'Seen';
@@ -698,7 +702,7 @@
   async function signalsLoad(refresh) { return post('ceo_signals', { action: refresh ? 'refresh' : 'list' }); }
   function signalsTab() {
     const d = S.signals; if (!d) return '';
-    const all = d.signals || [], open = all.filter(sigOpen), cnt = k => open.filter(s => s.kind === k).length, rg = g => open.filter(s => s.kind === 'Recommendation' && SIG_GROUP[s.rule] === g).length;
+    const all = d.signals || [], open = all.filter(sigOpen), cnt = k => open.filter(s => s.kind === k).length, rg = g => open.filter(s => s.kind === 'Recommendation' && SIG_GROUP[s.rule] === g).length, fg = g => open.filter(s => s.kind === 'Financial Comment' && SIG_GROUP[s.rule] === g).length;
     const SG = S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 });
     const pill3 = (icon, title, rows, foot) => '<section class="cc-pillar"><span class="cc-pillar-i">' + SIG_SVG[icon] + '</span><h3>' + esc(t(title)) + '</h3><div class="cc-pillar-l">' + rows.join('') + '</div>' + (foot || '') + '</section>';
     const prow = (label, n, attrs) => '<button type="button" class="cc-pillar-r" ' + attrs + '><span>' + esc(t(label)) + '</span>' + (n == null ? icon('open') : '<b>' + n0(n) + '</b>') + '</button>';
@@ -706,6 +710,7 @@
       + pill3('reports', 'Reports & Dashboards', [prow('Real-time insights', null, 'data-tab="overview"'), prow('Department reports', null, 'data-tab="' + ((depts()[0] || {}).key || 'overview') + '"'), prow('Executive dashboard', null, 'data-tab="' + (isCEO() ? 'insights' : 'overview') + '"')].concat(isCEO() ? [prow('Report library', null, 'data-tab="reports"')] : []))
       + pill3('alerts', 'Predictive Alerts', [prow('Risks', cnt('Risk'), 'data-sig-kind="Risk"'), prow('Opportunities', cnt('Opportunity'), 'data-sig-kind="Opportunity"'), prow('Anomalies', cnt('Anomaly'), 'data-sig-kind="Anomaly"')])
       + pill3('recs', 'Recommendations', [prow('Action suggestions', rg('Action suggestions'), 'data-sig-kind="Recommendation"'), prow('Process improvements', rg('Process improvements'), 'data-sig-kind="Recommendation"'), prow('Cost optimisation', rg('Cost optimisation'), 'data-sig-kind="Recommendation"')])
+      + pill3('fin', 'Financial Comments', [prow('Profitability', fg('Profitability'), 'data-sig-kind="Financial Comment"'), prow('Growth', fg('Growth'), 'data-sig-kind="Financial Comment"'), prow('Cash & balance sheet', fg('Cash & balance sheet'), 'data-sig-kind="Financial Comment"')])
       + '</div>';
     const pool = all.filter(s => (SG.handled ? !sigOpen(s) : sigOpen(s)) && (!SG.kind || s.kind === SG.kind) && (!SG.dept || s.department === SG.dept));
     const deptsIn = [...new Set(all.filter(sigOpen).map(s => s.department).filter(Boolean))];
@@ -721,7 +726,7 @@
     return h + panel(t('Signals'), bar + list, n0(pool.length)) + foot;
   }
   function sigCard(s) {
-    const k = (s.kind || '').toLowerCase(), subj = s.subject_doctype && s.subject_name ? '<a class="cc-link" href="' + esc(anSlug(s.subject_doctype) + '/' + encodeURIComponent(s.subject_name)) + '">' + esc(t('Open') + ' ' + s.subject_doctype) + icon('open') + '</a>' : '';
+    const k = (s.kind || '').toLowerCase().replace(/\s+/g, '-'), subj = s.subject_doctype && s.subject_name ? '<a class="cc-link" href="' + esc(anSlug(s.subject_doctype) + '/' + encodeURIComponent(s.subject_name)) + '">' + esc(t('Open') + ' ' + s.subject_doctype) + icon('open') + '</a>' : '';
     const btn = (st, label) => '<button type="button" class="cc-btn sm' + (st === 'Dismissed' ? ' ghost' : '') + '" data-sig-set="' + esc(s.name + '|' + st) + '">' + t(label) + '</button>';
     const assign = canSetSig() && sigOpen(s) && SIG_ASSIGNABLE.includes(s.kind) ? '<button type="button" class="cc-btn sm primary" data-sig-assign="' + esc(s.name) + '" data-fk="sigas:' + esc(s.name) + '">' + t('Assign') + '</button><button type="button" class="cc-btn sm" data-sig-justify="' + esc(s.name) + '" data-fk="sigjs:' + esc(s.name) + '">' + t('Justify') + '</button>' : '';
     const acts = canSetSig() ? assign + (sigOpen(s) ? (s.status === 'Open' ? btn('Seen', 'Mark seen') : '') + btn('Actioned', 'Actioned') + btn('Dismissed', 'Dismiss') : btn('Open', 'Reopen')) : '';
@@ -765,9 +770,9 @@
     'Message (optional)': 'الرسالة (اختيارية)', 'Added to their ToDo list.': 'وأُضيف إلى قائمة مهامه.', 'The message was sent, but the ToDo could not be added:': 'أُرسلت الرسالة، لكن تعذرت إضافة المهمة:',
     'It is also added to their ERP ToDo list.': 'ويُضاف أيضًا إلى قائمة مهامه في النظام.', 'Please reply with the reason for this and what you will do about it.': 'يرجى الرد بالسبب وما ستفعله حياله.', 'Assigned to': 'أُسند إلى', 'earlier': 'سابقة', 'You are signed in as': 'أنت مسجل الدخول باسم',
     'which is not linked to an active Employee in ERP. Messages are sent from the signed-in account: sign in as info@dmgroupksa.com (the CEO) to assign, or link this user to an Employee record.': 'وهو غير مرتبط بموظف نشط في النظام. تُرسل الرسائل من الحساب المسجل: سجّل الدخول باسم info@dmgroupksa.com (الرئيس التنفيذي) للإسناد، أو اربط هذا المستخدم بسجل موظف.', 'First seen': 'أول ظهور', 'Score': 'الدرجة', 'Picture that will be sent': 'الصورة التي سترسل' });
-  const SIG_ASSIGNABLE = ['Risk', 'Opportunity', 'Anomaly', 'Recommendation'];
+  const SIG_ASSIGNABLE = ['Risk', 'Opportunity', 'Anomaly', 'Recommendation', 'Financial Comment'];
   const SA = { open: null, q: '', user: '', note: '', busy: false, done: '', error: '', people: null, loadErr: '', png: '', blob: null, clientId: '' };
-  const SIG_INK = { risk: ['#c0392b', '#a8321f'], opportunity: ['#18794e', '#17714a'], anomaly: ['#b7791f', '#7d5200'], recommendation: ['#2b4fc1', '#1d3a9f'] };
+  const SIG_INK = { risk: ['#c0392b', '#a8321f'], opportunity: ['#18794e', '#17714a'], anomaly: ['#b7791f', '#7d5200'], recommendation: ['#2b4fc1', '#1d3a9f'], 'financial comment': ['#0f766e', '#0b5e58'] };
   const msgr = (operation, data) => post('durar_messenger', { operation, data: JSON.stringify(data || {}) });
   /* The signal card drawn on a canvas (light theme, whatever the ERP theme), so the employee sees what the CEO saw. */
   function sigPicture(s) {
@@ -948,12 +953,14 @@
   /* ───────── Finance Dashboard (CEO): a reporting month against a comparison month, from the General Ledger (server script
      ceo_finance) ─────────  Own filters: months, cost centre (Profit & Loss only) and display currency (converted here with the
      rate the server returns); the toolbar company applies too. Layout follows the "Finance Dashboard" design the CEO gave. */
-  Object.assign(AR, { 'Finance Dashboard': 'لوحة المالية', 'Monthly comparison': 'مقارنة شهرية', 'Comparison': 'المقارنة', 'Reporting': 'التقرير', 'Cost centre': 'مركز التكلفة',
+  Object.assign(AR, { 'BS - P&L compare': 'مقارنة الميزانية والأرباح', 'Monthly comparison': 'مقارنة شهرية', 'Comparison': 'المقارنة', 'Reporting': 'التقرير', 'Cost centre': 'مركز التكلفة',
     'Currency': 'العملة', 'Revenue': 'الإيرادات', 'Gross Margin': 'هامش الربح الإجمالي', 'Net Profit': 'صافي الربح', 'Cash & Bank': 'النقد والبنوك', 'Margin': 'الهامش',
     'Profit & Loss': 'الأرباح والخسائر', 'Balance Sheet': 'الميزانية العمومية', 'Account': 'الحساب', 'Change': 'التغير', 'Cost of Sales': 'تكلفة المبيعات', 'Gross Profit': 'إجمالي الربح',
     'Expenses': 'المصروفات', 'Tax & Zakat': 'الضريبة والزكاة', 'Net Profit / Loss': 'صافي الربح / الخسارة', 'Receivables': 'الذمم المدينة', 'Inventory': 'المخزون',
     'Total Assets': 'إجمالي الأصول', 'Payables': 'الذمم الدائنة', 'Total Liabilities': 'إجمالي الخصوم', 'Total Equity': 'إجمالي حقوق الملكية', 'ERP source: General Ledger': 'المصدر: دفتر الأستاذ العام',
-    'All group companies': 'كل شركات المجموعة', 'All cost centres': 'كل مراكز التكلفة' });
+    'All group companies': 'كل شركات المجموعة', 'Period': 'الفترة', 'Yearly': 'سنوي', 'Quarterly': 'ربع سنوي', 'Last 6 months': 'آخر 6 أشهر', 'Custom range': 'فترة مخصصة',
+    'Comparison from': 'المقارنة من', 'Comparison to': 'المقارنة إلى', 'Reporting from': 'التقرير من', 'Reporting to': 'التقرير إلى', 'to': 'حتى', 'at': 'في',
+    'Choose a start and an end date for both periods.': 'اختر تاريخ البداية والنهاية للفترتين.', 'All cost centres': 'كل مراكز التكلفة' });
   const FX = { month: '', compare: '', cc: '', cur: 'SAR' };
   const ymOf = (y, m) => y + '-' + String(m).padStart(2, '0');
   function fxDefaults() {
@@ -969,44 +976,107 @@
     return out;
   }
   const monLabel = v => t(MONTHS[Number(String(v).slice(5, 7)) - 1] || '') + ' ' + String(v).slice(0, 4);
-  function finance() {
-    const d = S.fin; if (!d) return '';
-    const cur = (d.currencies || []).find(c => c.code === FX.cur) || { code: 'SAR', sar_per: 1 };
+  /* Second dashboard below: yearly, quarterly, the last 6 months or a custom range, each against its own comparison period.
+     The block works out both date ranges; a period that runs past today stops today and its comparison is cut to the same length. */
+  const FP = { type: 'year', year: '', cyear: '', q: '', cq: '', from: '', to: '', cfrom: '', cto: '', cc: '', cur: 'SAR' };
+  const FP_TYPES = [['year', 'Yearly'], ['quarter', 'Quarterly'], ['6m', 'Last 6 months'], ['custom', 'Custom range']];
+  const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const qOf = (y, q) => y + '-Q' + q;
+  function fpDefaults() {
+    if (FP.year) return;
+    const td = today(), y = Number(td.slice(0, 4)), q = Math.ceil(Number(td.slice(5, 7)) / 3), lq = q === 1 ? [y - 1, 4] : [y, q - 1], pq = lq[1] === 1 ? [lq[0] - 1, 4] : [lq[0], lq[1] - 1];
+    FP.year = String(y); FP.cyear = String(y - 1); FP.q = qOf(lq[0], lq[1]); FP.cq = qOf(pq[0], pq[1]);
+    FP.from = y + '-01-01'; FP.to = td; FP.cfrom = (y - 1) + '-01-01'; FP.cto = addDays(td, -365);
+  }
+  function fpRange() {
+    fpDefaults();
+    const td = today(); let r, c, rl, cl;
+    if (FP.type === 'year') { r = [FP.year + '-01-01', FP.year + '-12-31']; c = [FP.cyear + '-01-01', FP.cyear + '-12-31']; rl = FP.year; cl = FP.cyear; }
+    else if (FP.type === 'quarter') {
+      const qr = v => { const y = Number(v.slice(0, 4)), n = Number(v.slice(6)); return [ymOf(y, 3 * n - 2) + '-01', ymOf(y, 3 * n) + '-' + lastDay(y, 3 * n)]; };
+      r = qr(FP.q); c = qr(FP.cq); rl = 'Q' + FP.q.slice(6) + ' ' + FP.q.slice(0, 4); cl = 'Q' + FP.cq.slice(6) + ' ' + FP.cq.slice(0, 4);
+    } else if (FP.type === '6m') {
+      const y = Number(td.slice(0, 4)), m = Number(td.slice(5, 7)), at = k => { let yy = y, mm = m - k; while (mm < 1) { mm = mm + 12; yy = yy - 1; } return [yy, mm]; };
+      const e = at(1), s = at(6), ce = at(7), cs = at(12);
+      r = [ymOf(s[0], s[1]) + '-01', ymOf(e[0], e[1]) + '-' + lastDay(e[0], e[1])]; c = [ymOf(cs[0], cs[1]) + '-01', ymOf(ce[0], ce[1]) + '-' + lastDay(ce[0], ce[1])];
+      rl = monLabel(r[0]) + ' – ' + monLabel(r[1]); cl = monLabel(c[0]) + ' – ' + monLabel(c[1]);
+    } else { r = [FP.from, FP.to]; c = [FP.cfrom, FP.cto]; rl = FP.from + ' – ' + FP.to; cl = FP.cfrom + ' – ' + FP.cto; }
+    let cut = false;
+    if (r[1] > td) { cut = true; r = [r[0], td]; const len = diff(r[0], r[1]), ce2 = addDays(c[0], len); if (ce2 < c[1]) c = [c[0], ce2]; }
+    if (cut && FP.type !== 'custom') { rl = rl + ' (' + t('to') + ' ' + r[1] + ')'; cl = cl + ' (' + t('to') + ' ' + c[1] + ')'; }
+    return { r, c, rl, cl, ok: !!(r[0] && r[1] && c[0] && c[1] && r[0] <= r[1] && c[0] <= c[1]) };
+  }
+  const fpSig = () => { const x = fpRange(); return [S.company, x.r.join('~'), x.c.join('~'), FP.cc].join('|'); };
+  async function fpLoad() {
+    const x = fpRange(), sig = fpSig();
+    if (!x.ok) { S.finP = { _sig: sig, _error: t('Choose a start and an end date for both periods.') }; render(); return; }
+    if (S.fpBusy === sig) return; S.fpBusy = sig;
+    try { const d = await post('ceo_finance', { period: 'range', from_date: x.r[0], to_date: x.r[1], compare_from: x.c[0], compare_to: x.c[1], cost_center: FP.cc, company: S.company || '' }); if (fpSig() === sig) { d._sig = sig; S.finP = d; } }
+    catch (e) { if (fpSig() === sig) S.finP = { _sig: sig, _error: e.message || String(e) }; }
+    if (S.fpBusy === sig) S.fpBusy = null;
+    if (!disposed) render();
+  }
+  const fxSel = (lbl, attr, opts, val) => '<label class="fx-f"><span>' + esc(t(lbl)) + '</span><select class="cc-input" ' + attr + '>'
+    + opts.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === val ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
+  const fxDate = (lbl, k, val) => '<label class="fx-f"><span>' + esc(t(lbl)) + '</span><input type="date" class="cc-input" data-fp="' + k + '" data-fk="fp:' + k + '" value="' + esc(val) + '" max="' + today() + '"></label>';
+  /* one dashboard: KPI cards, Profit & Loss and Balance Sheet for a reporting period (index 1) against a comparison period (index 0) */
+  function fxBody(d, st, rl, cl, cs) {
+    const cur = (d.currencies || []).find(c => c.code === st.cur) || { code: 'SAR', sar_per: 1 };
     const conv = v => (v == null ? v : v / (cur.sar_per || 1)), M = (v, compact) => money(conv(v), cur.code, compact);
-    const cm = monLabel(d.compare.month), rm = monLabel(d.report.month), cmS = t(MONTHS[Number(d.compare.month.slice(5, 7)) - 1]), rmS = t(MONTHS[Number(d.report.month.slice(5, 7)) - 1]);
     const pl = d.pl, bs = d.bs;
     const gp = i => pl.revenue[i] - pl.cogs[i], np = i => gp(i) - pl.expenses[i] - pl.tax[i], mg = (v, i) => (pl.revenue[i] ? 100 * v / pl.revenue[i] : null);
     /* no percentage when the figure changes sign (a loss turning into a profit): the amount says it */
     const ch = (a, b) => (a && (a > 0) === (b > 0) ? 100 * (b - a) / Math.abs(a) : null);
-    const sel = (lbl, k, opts, val) => '<label class="fx-f"><span>' + esc(t(lbl)) + '</span><select data-fx="' + k + '" data-fk="fx:' + k + '">'
-      + opts.map(o => '<option value="' + esc(o[0]) + '"' + (o[0] === val ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
-    const months = fxMonths().map(v => [v, monLabel(v)]);
-    let h = '<div class="fx"><header class="fx-top"><p class="fx-co">' + esc((d.company || t('All group companies')).toUpperCase()) + '</p><h2>' + t('Finance Dashboard') + '</h2><p class="fx-sub">' + t('Monthly comparison') + ' · ' + esc(cm) + ' → ' + esc(rm) + '</p></header>';
-    h += '<div class="fx-filters">' + sel('Comparison', 'compare', months, FX.compare) + sel('Reporting', 'month', months, FX.month)
-      + sel('Cost centre', 'cc', [['', t('All cost centres')]].concat((d.cost_centers || []).map(x => [x, x])), FX.cc) + sel('Currency', 'cur', (d.currencies || []).map(c => [c.code, c.code]), cur.code) + '</div>';
-    const card = (title, value, sub, tone) => '<section class="fx-card"><h3>' + esc(t(title)) + '</h3><strong class="' + (tone || '') + '">' + value + '</strong><span>' + sub + '</span></section>';
     const delta = (a, b) => { const v = ch(a, b); return v == null ? '—' : '<span class="' + (v < 0 ? 'cc-neg' : 'cc-pos') + '">' + (v > 0 ? '+' : '') + pct(v) + '</span>'; };
-    h += '<div class="fx-cards">'
-      + card('Revenue', M(pl.revenue[1], 1), t('vs') + ' ' + esc(cmS) + ': ' + delta(pl.revenue[0], pl.revenue[1]))
-      + card('Gross Margin', M(gp(1), 1), t('Margin') + ': <b>' + pct(mg(gp(1), 1)) + '</b> <small class="muted">(' + esc(cmS) + ' ' + pct(mg(gp(0), 0)) + ')</small>')
-      + card('Net Profit', M(np(1), 1), t('Margin') + ': <b>' + pct(mg(np(1), 1)) + '</b> <small class="muted">(' + esc(cmS) + ' ' + pct(mg(np(0), 0)) + ')</small>', np(1) < 0 ? 'cc-neg' : '')
-      + card('Cash & Bank', M(bs.cash[1], 1), t('vs') + ' ' + esc(cmS) + ': ' + delta(bs.cash[0], bs.cash[1]))
+    let h = '<div class="cc-kpis fx-kpis">'
+      + kpi({ label: t('Revenue') + ' · ' + rl, value: M(pl.revenue[1], 1), sub: t('vs') + ' ' + esc(cs) + ': ' + delta(pl.revenue[0], pl.revenue[1]) })
+      + kpi({ label: t('Gross Margin'), value: M(gp(1), 1), sub: t('Margin') + ' ' + pct(mg(gp(1), 1)) + ' · ' + esc(cs) + ' ' + pct(mg(gp(0), 0)) })
+      + kpi({ label: t('Net Profit'), value: M(np(1), 1), tone: np(1) < 0 ? 'bad' : '', sub: t('Margin') + ' ' + pct(mg(np(1), 1)) + ' · ' + esc(cs) + ' ' + pct(mg(np(0), 0)) })
+      + kpi({ label: t('Cash & Bank'), value: M(bs.cash[1], 1), sub: t('vs') + ' ' + esc(cs) + ': ' + delta(bs.cash[0], bs.cash[1]) })
       + '</div>';
-    /* good = which direction of change is good news: +1 up is good, -1 up is bad */
+    /* good = which direction of change is good news: +1 up is good, -1 up is bad, 0 neutral */
     const row = (label, a, b, good, strong) => {
       const v = b - a, p = ch(a, b), tone = !v || !good ? '' : (v * good > 0 ? 'cc-pos' : 'cc-neg');
-      return '<tr' + (strong ? ' class="fx-tot"' : '') + '><th scope="row">' + esc(t(label)) + '</th><td>' + M(a) + '</td><td>' + M(b) + '</td><td class="' + tone + '">' + (v > 0 ? '+' : '') + M(v)
-        + (p == null ? '' : ' <small>(' + (p > 0 ? '+' : '') + pct(p) + ')</small>') + '</td></tr>';
+      return '<tr' + (strong ? ' class="fx-tot"' : '') + '><td>' + esc(t(label)) + '</td><td class="num">' + M(a) + '</td><td class="num">' + M(b) + '</td><td class="num ' + tone + '">' + (v > 0 ? '+' : '') + M(v)
+        + (p == null ? '' : ' <small>' + (p > 0 ? '+' : '') + pct(p) + '</small>') + '</td></tr>';
     };
-    const table = (title, rows) => '<section class="fx-tbl"><h3>' + esc(t(title)) + '</h3><div class="cc-table-wrap"><table><thead><tr><th scope="col">' + t('Account') + '</th><th scope="col">' + esc(cm) + '</th><th scope="col">' + esc(rm) + '</th><th scope="col">' + t('Change') + '</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div></section>';
-    h += '<div class="fx-two">' + table('Profit & Loss', [row('Revenue', pl.revenue[0], pl.revenue[1], 1), row('Cost of Sales', pl.cogs[0], pl.cogs[1], -1), row('Gross Profit', gp(0), gp(1), 1, 1),
-      row('Expenses', pl.expenses[0], pl.expenses[1], -1), row('Tax & Zakat', pl.tax[0], pl.tax[1], -1), row('Net Profit / Loss', np(0), np(1), 1, 1)])
-      + table('Balance Sheet', [row('Cash & Bank', bs.cash[0], bs.cash[1], 1), row('Receivables', bs.receivables[0], bs.receivables[1], 0), row('Inventory', bs.inventory[0], bs.inventory[1], 0),
-        row('Total Assets', bs.assets[0], bs.assets[1], 1, 1), row('Payables', bs.payables[0], bs.payables[1], 0), row('Total Liabilities', bs.liabilities[0], bs.liabilities[1], -1, 1), row('Total Equity', bs.equity[0], bs.equity[1], 1, 1)]) + '</div>';
-    h += '<p class="fx-src">' + t('ERP source: General Ledger') + '</p><p class="cc-basis">' + esc(t('Revenue = Income accounts. Cost of sales = Cost of Goods Sold accounts and the "Cost of Sale" group. Tax & Zakat = the zakat / tax-on-profit expense accounts. Expenses = every other expense account. Period closing entries are left out of the months. Balance sheet = ledger balances at each month end; equity includes the result not yet closed.'))
-      + (FX.cc ? ' ' + esc(t('The cost centre filters the Profit & Loss only; the balance sheet is for the whole company.')) : '') + (d.company ? '' : ' ' + esc(t('All companies are added together in SAR; transactions between group companies are not eliminated.')))
-      + (cur.code !== 'SAR' ? ' ' + esc('1 ' + cur.code + ' = ' + cur.sar_per + ' SAR (' + t('Currency Exchange') + ', ' + cur.date + ').') : '') + ' ' + esc(t('As of') + ' ' + d.asof) + '</p></div>';
+    const table = rows => '<div class="cc-table-wrap"><table class="fx-table"><thead><tr><th>' + t('Account') + '</th><th class="num">' + esc(cl) + '</th><th class="num">' + esc(rl) + '</th><th class="num">' + t('Change') + '</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
+    h += '<div class="cc-ins-2 fx-two">' + panel(t('Profit & Loss'), table([row('Revenue', pl.revenue[0], pl.revenue[1], 1), row('Cost of Sales', pl.cogs[0], pl.cogs[1], -1), row('Gross Profit', gp(0), gp(1), 1, 1),
+      row('Expenses', pl.expenses[0], pl.expenses[1], -1), row('Tax & Zakat', pl.tax[0], pl.tax[1], -1), row('Net Profit / Loss', np(0), np(1), 1, 1)]), esc(st.cc || t('All cost centres')))
+      + panel(t('Balance Sheet'), table([row('Cash & Bank', bs.cash[0], bs.cash[1], 1), row('Receivables', bs.receivables[0], bs.receivables[1], 0), row('Inventory', bs.inventory[0], bs.inventory[1], 0),
+        row('Total Assets', bs.assets[0], bs.assets[1], 1, 1), row('Payables', bs.payables[0], bs.payables[1], 0), row('Total Liabilities', bs.liabilities[0], bs.liabilities[1], -1, 1), row('Total Equity', bs.equity[0], bs.equity[1], 1, 1)]),
+        esc(t('at') + ' ' + d.compare.to + ' · ' + d.report.to)) + '</div>';
+    h += '<p class="cc-basis">' + esc(t('ERP source: General Ledger') + '. ' + t('Revenue = Income accounts. Cost of sales = Cost of Goods Sold accounts and the "Cost of Sale" group. Tax & Zakat = the zakat / tax-on-profit expense accounts. Expenses = every other expense account. Period closing entries are left out. Balance sheet = ledger balances at the end of each period; equity includes the result not yet closed.'))
+      + (st.cc ? ' ' + esc(t('The cost centre filters the Profit & Loss only; the balance sheet is for the whole company.')) : '') + (d.company ? '' : ' ' + esc(t('All companies are added together in SAR; transactions between group companies are not eliminated.')))
+      + (cur.code !== 'SAR' ? ' ' + esc('1 ' + cur.code + ' = ' + cur.sar_per + ' SAR (' + t('Currency Exchange') + ', ' + cur.date + ').') : '') + ' ' + esc(t('As of') + ' ' + d.asof) + '</p>';
     return h;
+  }
+  function finance() {
+    const d = S.fin; if (!d) return '';
+    const cm = monLabel(d.compare.month), rm = monLabel(d.report.month), cmS = t(MONTHS[Number(d.compare.month.slice(5, 7)) - 1]);
+    const months = fxMonths().map(v => [v, monLabel(v)]), ccs = [['', t('All cost centres')]].concat((d.cost_centers || []).map(x => [x, x])), curs = (d.currencies || []).map(c => [c.code, c.code]);
+    let h = '<div class="fx"><header class="fx-top"><h2>' + t('BS - P&L compare') + '</h2><p class="muted">' + esc(d.company || t('All group companies')) + ' · ' + t('Monthly comparison') + ' · ' + esc(cm) + ' → ' + esc(rm) + '</p></header>';
+    h += '<div class="fx-filters">' + fxSel('Comparison', 'data-fx="compare" data-fk="fx:compare"', months, FX.compare) + fxSel('Reporting', 'data-fx="month" data-fk="fx:month"', months, FX.month)
+      + fxSel('Cost centre', 'data-fx="cc" data-fk="fx:cc"', ccs, FX.cc) + fxSel('Currency', 'data-fx="cur" data-fk="fx:cur"', curs, FX.cur) + '</div>';
+    h += fxBody(d, FX, rm, cm, cmS) + '</div>';
+    /* second dashboard */
+    const x = fpRange(), P = S.finP && S.finP._sig === fpSig() ? S.finP : null;
+    if (!P && S.fpBusy !== fpSig()) setTimeout(fpLoad, 0);
+    const y0 = Number(today().slice(0, 4)), years = Array.from({ length: 8 }, (_, i) => String(y0 - i)).map(v => [v, v]);
+    const quarters = []; { let y = y0, q = Math.ceil(Number(today().slice(5, 7)) / 3); for (let i = 0; i < 12; i++) { quarters.push([qOf(y, q), 'Q' + q + ' ' + y]); q = q - 1; if (!q) { q = 4; y = y - 1; } } }
+    let f = fxSel('Period', 'data-fp="type" data-fk="fp:type"', FP_TYPES.map(o => [o[0], t(o[1])]), FP.type);
+    if (FP.type === 'year') f += fxSel('Comparison', 'data-fp="cyear" data-fk="fp:cyear"', years, FP.cyear) + fxSel('Reporting', 'data-fp="year" data-fk="fp:year"', years, FP.year);
+    else if (FP.type === 'quarter') f += fxSel('Comparison', 'data-fp="cq" data-fk="fp:cq"', quarters, FP.cq) + fxSel('Reporting', 'data-fp="q" data-fk="fp:q"', quarters, FP.q);
+    else if (FP.type === '6m') f += '<p class="fx-f fx-note"><span>' + t('Comparison') + '</span><b>' + esc(x.cl) + '</b></p><p class="fx-f fx-note"><span>' + t('Reporting') + '</span><b>' + esc(x.rl) + '</b></p>';
+    else f += fxDate('Comparison from', 'cfrom', FP.cfrom) + fxDate('Comparison to', 'cto', FP.cto) + fxDate('Reporting from', 'from', FP.from) + fxDate('Reporting to', 'to', FP.to);
+    f += fxSel('Cost centre', 'data-fp="cc" data-fk="fp:cc"', ccs, FP.cc) + fxSel('Currency', 'data-fp="cur" data-fk="fp:cur"', curs, FP.cur);
+    const pt = (FP_TYPES.find(o => o[0] === FP.type) || [, ''])[1];
+    h += '<div class="fx fx-p"><header class="fx-top"><h2>' + t('BS - P&L compare') + ' · ' + t(pt) + '</h2><p class="muted">' + esc(d.company || t('All group companies')) + ' · ' + esc(x.cl) + ' → ' + esc(x.rl) + '</p></header>'
+      + '<div class="fx-filters ' + (FP.type === 'custom' ? 'fx-filters-7' : 'fx-filters-5') + '">' + f + '</div>';
+    if (P && P._error) h += stateBox('error', 'Source unavailable', P._error);
+    else if (!P) h += '<p class="fx-skel muted" role="status" aria-busy="true">' + t('Loading…') + '</p>';
+    else h += fxBody(P, FP, x.rl, x.cl, FP.type === 'year' ? x.cl.slice(0, 4) : x.cl);
+    return h + '</div>';
   }
   /* ───────── Deep dive: the views of CEO Command Center v1, read from v1's own server scripts (same figures) ─────────
      One section at a time; follows the period and company filters; drill-downs pass each level's key as the
@@ -1689,7 +1759,7 @@
     if (d.routeList) { openList(S.drawer.list); return; }
     if (d.related) { const p = d.related.split('|'); frappe.set_route('Form', p[0], p[1]); return; }
     switch (d.action) {
-      case 'refresh': { const current = S.dept[S.tab]; S.dept = {}; if (current) S.dept[S.tab] = current; S.drill = {}; if (S.tab !== 'overview') S.overview = null; if (S.tab !== 'approvals') S.appr = null; if (S.tab !== 'insights') S.insights = null; if (S.tab !== 'fin') S.fin = null; S.allRows = null; load(true); break; }
+      case 'refresh': { const current = S.dept[S.tab]; S.dept = {}; if (current) S.dept[S.tab] = current; S.drill = {}; if (S.tab !== 'overview') S.overview = null; if (S.tab !== 'approvals') S.appr = null; if (S.tab !== 'insights') S.insights = null; if (S.tab !== 'fin') S.fin = null; S.finP = null; S.allRows = null; load(true); break; }
       case 'close': S.drawer = null; render(); break;
       case 'view-all': S.queueAll = true; S.page = 0; if (!S.group) S.group = S.overview.counts_by_group.decision ? 'decision' : 'escalation'; loadAll(); break;
       case 'view-top': S.queueAll = false; S.page = 0; render(); break;
@@ -1721,6 +1791,7 @@
     else if (el.matches('[data-apsel]')) { el.checked ? AP.sel.add(el.dataset.apsel) : AP.sel.delete(el.dataset.apsel); render(); }
     else if (el.matches('[data-sev]')) { S.severity = el.value; S.page = 0; render(); }
     else if (el.matches('[data-fx]')) { FX[el.dataset.fx] = el.value; if (el.dataset.fx === 'cur') render(); else load(); }
+    else if (el.matches('[data-fp]')) { FP[el.dataset.fp] = el.value; render(); }
     else if (el.matches('[data-sig-dept]')) { (S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 })).dept = el.value; S.sig.n = 30; render(); }
     else if (el.matches('[data-owner]')) { S.owner = el.value; S.page = 0; render(); }
     else if (el.matches('[data-fd]') && UI.fd) { UI.fd.company = el.value; render(); }
