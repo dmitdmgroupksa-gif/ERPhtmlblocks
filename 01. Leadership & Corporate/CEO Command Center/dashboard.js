@@ -935,11 +935,11 @@
   }
   function saCaption(sub) {
     const who = (frappe.session && (frappe.session.user_fullname || frappe.session.user)) || '';
-    const link = sub.link ? location.origin + anSlug(sub.link[0]) + '/' + encodeURIComponent(sub.link[1]) : '';
     const ask = SA.mode === 'justify'
       ? [t('Justification requested by') + ' ' + who + ' · ' + sub.line, t('Please reply with the reason for this and what you will do about it.')]
       : [t('Assigned to you by') + ' ' + who + ' · ' + sub.line, t('Please follow up and update me.')];
-    return [SA.note, (SA.note ? '\n' : '') + ask[0], ask[1], link ? t('Open in ERP') + ': ' + link : ''].filter(Boolean).join('\n').slice(0, 3900);
+    /* no ERP link: the CEO asked that employees get only the signal and the request */
+    return [SA.note, (SA.note ? '\n' : '') + ask[0], ask[1]].filter(Boolean).join('\n').slice(0, 3900);
   }
   /* One direct message per chosen employee (the panel has no "send to many"), one after the other so a failure names the person.
      Those already reached in this popup are skipped on a retry; each keeps its own clientId, so a repeated request is not doubled. */
