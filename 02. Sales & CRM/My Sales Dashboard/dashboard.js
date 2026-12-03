@@ -30,11 +30,10 @@
   };
   function L(s) { return LANG === 'ar' && Object.prototype.hasOwnProperty.call(AR, s) ? AR[s] : s; }
   var TEAM_ROLES = ['Sales Manager', 'Section Manager', 'CEO', 'Executive Manager', 'Sales Master Manager', 'Finance Manager'];
-  var FIN_ROLES = ['CEO', 'Executive Manager', 'Sales Master Manager', 'Finance Manager'];   // invoices / receivables (the API enforces the same)
   var APP = {
     key: '__dmsMySales',
     period: 'month',
-    tabs: [['overview', 'Overview'], ['actions', 'Priorities'], ['followups', 'Follow-ups & tasks'], ['quotes', 'Quotations'], ['orders', 'Sales Orders'], ['invoices', 'Invoices & Outstanding', FIN_ROLES]].map(function (x) { return { id: x[0], en: x[1], ar: AR[x[1]], roles: x[2] }; })
+    tabs: [['overview', 'Overview'], ['actions', 'Priorities'], ['followups', 'Follow-ups & tasks'], ['quotes', 'Quotations'], ['orders', 'Sales Orders']].map(function (x) { return { id: x[0], en: x[1], ar: AR[x[1]], roles: x[2] }; })
       .concat([{ id: 'team', en: 'Team', ar: AR.Team, roles: TEAM_ROLES }]),
     filters: [
       { k: 'company', en: 'Company', ar: AR.Company, options: function () { return (D.ms && D.ms.meta && D.ms.meta.companies) || []; } },

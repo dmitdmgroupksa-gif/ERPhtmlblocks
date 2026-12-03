@@ -7,9 +7,9 @@
 #   all  : a user with an ALL_ROLES role (or listed in CFG["full_access_users"]) sees every salesperson.
 #   A user with none of these gets "not linked" and no data.
 #   The optional sales_person argument can only narrow the scope, never widen it.
-#   Invoices, outstanding, overdue, collections and draft invoices are queried and returned ONLY for the "all" scope
-#   (ALL_ROLES / full_access_users). Salespeople and team managers (Sales Manager / Section Manager - many of them are
-#   salespeople too) get quotations, sales orders, sales vs target, follow-ups and tasks only.
+#   No invoice data for anyone (decided 3 Dec 2026: invoices, outstanding, overdue and collections belong in the CEO
+#   Command Centre / finance dashboards, not here). FIN stays False; the queries behind it are skipped for every scope.
+#   Every scope gets quotations, sales orders, sales vs target, follow-ups and tasks only.
 #
 # Attribution and values (same rule as the CEO Command Centre sales tabs):
 #   Sales Order / Sales Invoice: standard Sales Team rows x allocated_percentage, base_net_total (company currency, before VAT).
@@ -131,7 +131,7 @@ def sp_info(name):
 
 
 # ---------------- invoices (period + 12-month trend)
-FIN = scope == "all"   # invoices / receivables / collections: CEO-level roles only
+FIN = False   # this dashboard never returns invoices / receivables / collections
 inv = [] if not FIN else frappe.db.sql("""select si.name, si.posting_date, si.customer, si.customer_name, si.company, si.is_return, si.status,
         si.due_date, si.base_net_total * st.allocated_percentage / 100 as val, st.sales_person as sp
     from `tabSales Invoice` si join `tabSales Team` st on st.parent = si.name and st.parenttype = 'Sales Invoice'

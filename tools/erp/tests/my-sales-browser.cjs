@@ -4,14 +4,14 @@
      collected (the API does not return them), no Invoices or Team tab, no salesperson filter, no salesperson column;
    - sales manager (roles Sales Manager / Section Manager, often a salesperson too): scope "team" — Team tab with two
      salespeople, salesperson filter sent to the API, but still no invoices / receivables;
-   - CEO-level (roles CEO): scope "all" — the only scope with invoices, outstanding and collections;
+   - CEO-level (roles CEO): scope "all" — every salesperson, still no invoices (this dashboard has none for anyone);
    - unlinked user: a clear "not linked to a Sales Person" message, no figures.
    Priorities (own) = follow-ups overdue 1 + quotation expiring 1 + follow-up today 1 + open task 1 + orders on hold 1
    + orders past delivery 1 + open quotations 2 = 8 (no overdue-invoice action for a salesperson). */
 const { run, TODAY, add } = require('./dms-harness.cjs');
 const d = n => add(TODAY, n);
 function data(scope, sp) {
-  const FIN = scope === 'all';
+  const FIN = false;
   const mine = !sp || sp === 'Ali Hassan', S = mine ? 'Ali Hassan' : 'Omar Saleh';
   const rows = {
     quotations: [{ name: 'SAL-QTN-0001', transaction_date: d(-3), customer_name: 'Najd Builders', status: 'Open', workflow_state: 'Pending', valid_till: d(10), days_to_expiry: 10, mine: 1, value: 50000, sales_person: S },
@@ -95,9 +95,7 @@ run({
     H.assert.doesNotMatch(await t.$('[data-tbl="t_team"]').innerText(), /Invoiced|Outstanding|Collected/); H.ok('manager team table has no invoice columns');
     H.assert.deepEqual(t.errors, []); await H.shot(t.page, 'state-manager-1440', { fullPage: false }); await t.ctx.close();
     t = await H.open({ __scope: 'all' }, { frappe: { user_roles: ['CEO'] } }); await t.idle();
-    H.assert.match(await t.kpiVal(1), /39.0K/); H.ok('CEO-level: invoiced figures shown');
-    await t.$('[data-act="tab"][data-v="invoices"]').click(); await t.idle();
-    H.assert.equal(await rowsIn(t, 't_out'), 3); H.assert.match(await t.$('[data-tbl="t_out"] tbody tr').first().innerText(), /ACC-SINV-0090[\s\S]*30/); H.ok('CEO-level: outstanding sorted by days overdue');
+    H.assert.equal(await t.$('[data-act="tab"][data-v="invoices"]').count(), 0); H.assert.doesNotMatch(await content(t), /Invoiced|Outstanding|Collected/); H.ok('CEO-level: no invoices here either');
     H.assert.deepEqual(t.errors, []); await t.ctx.close();
     t = await H.open({ __scope: 'none' }, { frappe: { user_roles: ['Sales User'] } }); await t.idle();
     H.assert.match(await t.$('[data-ref="content"]').innerText(), /not linked to a Sales Person/); H.assert.equal(await t.$('.dms-kpi').count(), 0);
