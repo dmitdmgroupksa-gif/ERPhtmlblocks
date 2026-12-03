@@ -767,10 +767,14 @@ def perf_sales():
             q_ordered = q_ordered + frappe.utils.cint(r.n)
     target_state = "not_configured"
     try:
-        tf = [["target_type", "=", "Overall"]]
-        if company:
-            tf.append(["company", "=", company])
-        trows = gl("CEO Sales Target", ["company", "target_year", "target_month", "sales_person", "target_amount", "currency"], tf, limit=2000)
+        # Sales Person > Targets: monthly target per brand (confirmed 3 Dec 2026), every month of its fiscal
+        # year; company = the salesperson's Employee company. Summed per company + month (= salesperson targets).
+        trows = frappe.db.sql("""select e.company as company, td.target_amount as target_amount, fy.year_start_date as ys,
+                fy.year_end_date as ye from `tabTarget Detail` td join `tabFiscal Year` fy on fy.name = td.fiscal_year
+            join `tabSales Person` s on s.name = td.parent join `tabEmployee` e on e.name = s.employee
+            where td.parenttype = 'Sales Person' and td.parentfield = 'targets' and ifnull(td.target_amount, 0) > 0
+              and fy.year_end_date >= %(f)s and fy.year_start_date <= %(t)s""" + (" and e.company = %(co)s" if company else ""),
+            {"f": p_from, "t": p_to, "co": company}, as_dict=True)
         if trows:
             target_state = "available"
             months = []
@@ -784,13 +788,9 @@ def perf_sales():
                     y = y + 1
             for t in trows:
                 for m in months:
-                    if frappe.utils.cint(t.target_year) == m[0] and str(t.target_month or "")[:2] == m[1]:
+                    if str(t.ys)[:7] <= str(m[0]) + "-" + m[1] <= str(t.ye)[:7]:
                         e = by_co.setdefault(t.company, {"company": t.company, "currency": company_currency.get(t.company)})
-                        if t.currency and t.currency != e["currency"]:
-                            e["target_currency_mismatch"] = 1
-                            continue
-                        key = "target_company" if not t.sales_person else "target_salespeople"
-                        e[key] = frappe.utils.flt(e.get(key)) + frappe.utils.flt(t.target_amount)
+                        e["target_salespeople"] = frappe.utils.flt(e.get("target_salespeople")) + frappe.utils.flt(t.target_amount)
     except Exception:
         target_state = "restricted"
     for k in by_co:

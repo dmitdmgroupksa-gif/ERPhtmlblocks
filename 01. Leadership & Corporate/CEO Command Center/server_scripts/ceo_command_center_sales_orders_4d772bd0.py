@@ -11,7 +11,12 @@
 # Salesperson: standard Sales Team rows x allocated_percentage.
 # Brand: Sales Order Item.brand as saved on the order; blank rows use the
 #        Item's current brand; otherwise "Unassigned Brand".
-# Targets: CEO Sales Target, full calendar-month targets, never prorated.
+# Targets: Sales Person > Targets (Target Detail). target_amount is a MONTHLY target per
+#          brand (confirmed 3 Dec 2026), applied to every month of its fiscal year.
+#          Rows of the same salesperson + brand (one per item group) are added up.
+#          Overall = sum of the salesperson's brand targets. Company = the company of
+#          the salesperson's Employee (Target Detail has no company). Full calendar
+#          months, never prorated. (CEO Sales Target is empty and no longer read.)
 # Access: frappe.get_list only (record permissions and user permissions
 # applied). Users restricted by Sales Person user permissions see only their
 # own allocated share.
@@ -429,19 +434,40 @@ def build():
     targets_readable = True
     target_rows = []
     years = list(set([m["year"] for m in months]))
-    tfilters = [["target_year", "in", years]]
-    if company:
-        tfilters.append(["company", "=", company])
-    else:
-        tfilters.append(["company", "in", scope_companies])
+    t_companies = [company] if company else scope_companies
     try:
-        target_rows = frappe.get_list(
-            "CEO Sales Target",
-            filters=tfilters,
-            fields=["name", "company", "target_year", "target_month", "sales_person",
-                    "target_type", "brand", "target_amount", "currency"],
-            limit_page_length=0
-        )
+        td_rows = frappe.db.sql("""select td.parent as sp, td.brand as brand, td.target_amount as amt,
+                fy.year_start_date as ys, fy.year_end_date as ye, e.company as company
+            from `tabTarget Detail` td
+            join `tabFiscal Year` fy on fy.name = td.fiscal_year
+            join `tabSales Person` s on s.name = td.parent
+            left join `tabEmployee` e on e.name = s.employee
+            where td.parenttype = 'Sales Person' and td.parentfield = 'targets'
+              and ifnull(td.target_amount, 0) > 0
+              and year(fy.year_end_date) >= %(y0)s and year(fy.year_start_date) <= %(y1)s""",
+            {"y0": min(years), "y1": max(years)}, as_dict=True)
+        agg = {}
+        for r in td_rows:
+            if not r.company or r.company not in t_companies:
+                continue
+            y = frappe.utils.cint(str(r.ys)[:4])
+            m = frappe.utils.cint(str(r.ys)[5:7])
+            while y * 100 + m <= frappe.utils.cint(str(r.ye)[:4]) * 100 + frappe.utils.cint(str(r.ye)[5:7]):
+                kinds = [["Overall", ""]]
+                if r.brand:
+                    kinds.append(["Brand", r.brand])
+                for kd in kinds:
+                    k = "|".join([r.company, str(y), "%02d" % m, r.sp, kd[0], kd[1]])
+                    agg[k] = agg.get(k, 0.0) + flt(r.amt)
+                m = m + 1
+                if m > 12:
+                    m = 1
+                    y = y + 1
+        for k in agg:
+            p = k.split("|")
+            target_rows.append({"name": p[3] + " " + p[1] + "-" + p[2] + (" " + p[5] if p[5] else ""),
+                                "company": p[0], "target_year": p[1], "target_month": p[2], "sales_person": p[3],
+                                "target_type": p[4], "brand": p[5], "target_amount": agg[k], "currency": None})
     except Exception:
         targets_readable = False
         target_rows = []
@@ -456,24 +482,24 @@ def build():
     overall_tm = {}     # company||sp||month -> amount
     brand_tm = {}       # company||sp||brand||month -> amount
     for t in target_rows:
-        mk = str(t.target_year) + "-" + (t.target_month or "")[:2]
+        mk = str(t["target_year"]) + "-" + (t["target_month"] or "")[:2]
         if mk not in month_keys:
             continue
-        if restricted and t.sales_person not in allowed_sp:
+        if restricted and t["sales_person"] not in allowed_sp:
             continue
-        if t.currency and result["currency"] and t.currency != result["currency"]:
-            wrong_currency.append(t.name)
+        if t["currency"] and result["currency"] and t["currency"] != result["currency"]:
+            wrong_currency.append(t["name"])
             continue
-        key = "|".join([t.company, mk, t.sales_person, t.target_type or "", t.brand or ""])
+        key = "|".join([t["company"], mk, t["sales_person"], t["target_type"] or "", t["brand"] or ""])
         if seen.get(key):
-            duplicates.append(t.name)
+            duplicates.append(t["name"])
             continue
         seen[key] = 1
-        amt = flt(t.target_amount)
-        if t.target_type == "Brand" and t.brand:
-            brand_tm[t.company + "||" + t.sales_person + "||" + t.brand + "||" + mk] = amt
-        elif t.target_type == "Overall":
-            overall_tm[t.company + "||" + t.sales_person + "||" + mk] = amt
+        amt = flt(t["target_amount"])
+        if t["target_type"] == "Brand" and t["brand"]:
+            brand_tm[t["company"] + "||" + t["sales_person"] + "||" + t["brand"] + "||" + mk] = amt
+        elif t["target_type"] == "Overall":
+            overall_tm[t["company"] + "||" + t["sales_person"] + "||" + mk] = amt
 
     def in_sp(sp):
         return sp_set is None or sp in sp_set
