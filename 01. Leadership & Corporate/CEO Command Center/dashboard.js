@@ -793,7 +793,7 @@
     'which is not linked to an active Employee in ERP. Messages are sent from the signed-in account: sign in as info@dmgroupksa.com (the CEO) to assign, or link this user to an Employee record.': 'وهو غير مرتبط بموظف نشط في النظام. تُرسل الرسائل من الحساب المسجل: سجّل الدخول باسم info@dmgroupksa.com (الرئيس التنفيذي) للإسناد، أو اربط هذا المستخدم بسجل موظف.', 'First seen': 'أول ظهور', 'Score': 'الدرجة', 'Picture that will be sent': 'الصورة التي سترسل',
     'Employees': 'الموظفون', 'chosen': 'مختار', '(choose one or more)': '(اختر واحدًا أو أكثر)', 'Chosen employees': 'الموظفون المختارون', 'Remove': 'إزالة', 'Send to': 'إرسال إلى',
     'Not sent to:': 'لم يُرسل إلى:', 'Try the others again': 'أعد المحاولة للباقين', 'Each employee gets their own direct message.': 'يصل كل موظف رسالة مباشرة خاصة به.',
-    'Your ERP session has changed. Reload the page and try again.': 'تغيرت جلسة النظام. أعد تحميل الصفحة وحاول مرة أخرى.', 'Production': 'الإنتاج', 'Logistics': 'اللوجستيات', 'Admin & HR': 'الإدارة والموارد البشرية' });
+    'Your ERP session has changed. Reload the page and try again.': 'تغيرت جلسة النظام. أعد تحميل الصفحة وحاول مرة أخرى.', 'Production': 'الإنتاج', 'Sent as text, without the picture, to': 'أُرسل نصًا دون الصورة إلى', 'Durar Messenger allows 60 picture uploads an hour and that limit was reached. The signal, the reason and the suggested action are in the message.': 'تسمح مراسلة درر برفع 60 صورة في الساعة وقد بلغ هذا الحد. المؤشر وسببه والإجراء المقترح موجودة في الرسالة.', 'Logistics': 'اللوجستيات', 'Admin & HR': 'الإدارة والموارد البشرية' });
   const SIG_ASSIGNABLE = ['Risk', 'Opportunity', 'Anomaly', 'Recommendation', 'Financial Comment'];
   /* users: the chosen employees, in the order they were picked; sent: user → name of those already messaged in this popup, so a
      retry after a partial failure only goes to the rest; failed: user → reason */
@@ -877,7 +877,7 @@
   function saOpen(name, mode) {
     SA.open = name; SA.mode = mode || 'assign';
     const sub = saSubject(); if (!sub) { SA.open = null; return; }
-    SA.todo = ''; SA.q = ''; SA.users = []; SA.sent = {}; SA.failed = {}; SA.note = ''; SA.busy = false; SA.done = ''; SA.error = ''; SA.blob = null; SA.png = '';
+    SA.todo = ''; SA.q = ''; SA.users = []; SA.sent = {}; SA.failed = {}; SA.textOnly = []; SA.firstMsg = ''; SA.note = ''; SA.busy = false; SA.done = ''; SA.error = ''; SA.blob = null; SA.png = '';
     SA.clientId = 'ceosig' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
     SA.returnFocus = (SA.mode === 'justify' ? 'sigjs:' : 'sigas:') + name;
     try { const cv = sigPicture(sub.card); SA.png = cv.toDataURL('image/png'); cv.toBlob(b => { if (SA.open === name) SA.blob = b; }, 'image/png'); } catch (e) { SA.error = e.message || String(e); }
@@ -901,6 +901,7 @@
     if (SA.done) return '<div class="cc-backdrop ap-modal-bg"></div><div class="ap-modal sa-modal" role="dialog" aria-modal="true" aria-labelledby="sa-t">' + head
       + '<p class="sa-ok" role="status">' + icon('check') + '<span>' + t('Sent to') + ' <b>' + esc(SA.done) + '</b> ' + t('in Durar Messenger.') + (SA.todo === 'ok' ? ' ' + t('Added to their ToDo list.') : '') + '</span></p>'
       + (SA.todo && SA.todo !== 'ok' ? '<p class="cc-neg" role="alert">' + t('The message was sent, but the ToDo could not be added:') + ' ' + esc(SA.todo) + '</p>' : '')
+      + ((SA.textOnly || []).length ? '<p class="cc-note warn" role="status">' + t('Sent as text, without the picture, to') + ' <b>' + esc(SA.textOnly.map(saName).join(', ')) + '</b>: ' + t('Durar Messenger allows 60 picture uploads an hour and that limit was reached. The signal, the reason and the suggested action are in the message.') + '</p>' : '')
       + (Object.keys(SA.failed).length ? '<div class="cc-neg sa-fail" role="alert">' + t('Not sent to:') + '<ul>' + failedRows() + '</ul></div>' : '') + pic
       + '<footer>' + (Object.keys(SA.failed).length ? '<button type="button" class="cc-btn" data-sa-retry="1" data-fk="saretry"' + (SA.busy ? ' disabled' : '') + '>' + t(SA.busy ? 'Sending…' : 'Try the others again') + '</button>' : '') + '<button type="button" class="cc-btn primary" data-sa-close="1" data-fk="sadone"' + (SA.busy ? ' disabled' : '') + '>' + t('Done') + '</button></footer></div>';
     const q = SA.q.toLowerCase();
@@ -942,17 +943,42 @@
   }
   /* One direct message per chosen employee (the panel has no "send to many"), one after the other so a failure names the person.
      Those already reached in this popup are skipped on a retry; each keeps its own clientId, so a repeated request is not doubled. */
-  async function saSendOne(sub, blob, u) {
-    const { conversation } = await msgr('conversations.direct', { user: u });
-    const ticket = await msgr('files.ticket', { conversationId: conversation.id });
+  /* The panel allows 60 uploads per person an hour, and an uploaded file belongs to one chat. So the picture is uploaded once,
+     for the first employee; everyone else gets that message forwarded (the panel copies the file, no new upload). When the limit
+     is reached anyway, the signal still goes out as text (title, why, suggested action), and the popup says so. */
+  async function saUpload(sub, blob, conversationId) {
+    const ticket = await msgr('files.ticket', { conversationId });
     let res;
     try {
       res = await fetch(ticket.url, { method: 'POST', mode: 'cors', credentials: 'omit', signal: controller.signal, body: blob,
         headers: { 'Content-Type': 'image/png', 'X-File-Name': encodeURIComponent(String(sub.file).replace(/[^\w؀-ۿ -]+/g, ' ').trim().slice(0, 80) + '.png') } });
     } catch (e) { if (e && e.name === 'AbortError') throw e; throw new Error(t('Upload failed.')); }
     const up = await res.json().catch(() => ({}));
-    if (!res.ok || !up.file || !up.file.id) throw new Error(up.error || t('Upload failed.'));
-    await msgr('messages.send', { conversationId: conversation.id, clientId: SA.clientId + '-' + SA.users.indexOf(u), body: saCaption(sub), fileId: up.file.id });
+    if (!res.ok || !up.file || !up.file.id) { const err = new Error(up.error || t('Upload failed.')); err.status = res.status; throw err; }
+    return up.file.id;
+  }
+  const saLimited = e => !!e && (e.status === 429 || /too many upload/i.test(e.message || ''));
+  function saText(sub) {
+    const s = sub.card;
+    return (saCaption(sub) + '\n\n' + t('Why') + ': ' + (s.explanation || '') + (s.action_hint ? '\n' + t('Suggested action') + ': ' + s.action_hint : '')).slice(0, 3900);
+  }
+  async function saSendOne(sub, blob, u) {
+    const { conversation } = await msgr('conversations.direct', { user: u });
+    const cid = SA.clientId + '-' + SA.users.indexOf(u);
+    if (SA.firstMsg) {
+      try { await msgr('messages.send', { conversationId: conversation.id, clientId: cid, forwardOf: SA.firstMsg }); return 'pic'; }
+      catch (e) { if (e && e.name === 'AbortError') throw e; /* the first message is gone: upload for this person instead */ }
+    }
+    let fileId;
+    try { fileId = await saUpload(sub, blob, conversation.id); }
+    catch (e) {
+      if (!saLimited(e)) throw e;
+      await msgr('messages.send', { conversationId: conversation.id, clientId: cid, body: saText(sub) });
+      return 'text';
+    }
+    const r = await msgr('messages.send', { conversationId: conversation.id, clientId: cid, body: saCaption(sub), fileId });
+    if (r && r.message && r.message.id) SA.firstMsg = r.message.id;
+    return 'pic';
   }
   async function saSend() {
     const sub = saSubject(); if (!sub || SA.busy) return;
@@ -964,7 +990,7 @@
     try { blob = blob || await new Promise((ok, no) => { try { const cv = sigPicture(sub.card); cv.toBlob(b => (b ? ok(b) : no(new Error(t('Upload failed.')))), 'image/png'); } catch (e) { no(e); } }); }
     catch (e) { SA.error = e.message || String(e); SA.busy = false; render(); return; }
     for (const u of targets) {
-      try { await saSendOne(sub, blob, u); SA.sent[u] = saName(u); delete SA.failed[u]; newly.push(u); }
+      try { const how = await saSendOne(sub, blob, u); SA.sent[u] = saName(u); delete SA.failed[u]; newly.push(u); if (how === 'text') SA.textOnly.push(u); }
       catch (e) { if (disposed || (e && e.name === 'AbortError')) return; SA.failed[u] = e.message || String(e); }
       if (disposed) return;
     }

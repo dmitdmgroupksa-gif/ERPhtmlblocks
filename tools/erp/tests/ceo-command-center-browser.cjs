@@ -102,6 +102,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: out }) }); });
     await page.route('https://panel.test/**', r => { const q = r.request(), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type, x-file-name', 'access-control-allow-methods': 'POST, OPTIONS' };
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+      if (page.uploadLimit) { log.push(['upload-refused']); return r.fulfill({ status: 429, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: 'Too many upload attempts. Try again later.' }) }); }
       const b = q.postDataBuffer() || Buffer.alloc(0); log.push(['upload', q.headers()['content-type'], b.length, decodeURIComponent(q.headers()['x-file-name'] || ''), b.slice(1, 4).toString()]);
       r.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ file: { id: 'file-1' } }) }); });
     await page.route('**/api/method/ceo_finance', r => { const q = new URLSearchParams(r.request().postData()); log.push(q.get('period') === 'range' ? ['range', q.get('from_date'), q.get('to_date'), q.get('compare_from'), q.get('compare_to'), q.get('cost_center')] : ['finance', q.get('month'), q.get('compare'), q.get('cost_center'), q.get('company')]);
@@ -371,7 +372,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     /* several employees at once: each gets their own direct message; one ToDo call for all; a comment and a card line per person */
     {
       const card5 = () => g.$('.cc-sig').filter({ has: g.page.locator('[data-sig-assign=s5]') });
-      const sends0 = g.log.filter(x => x[1] === 'messages.send').length, todos0 = g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').length;
+      const L0 = g.log.length, sends0 = g.log.filter(x => x[1] === 'messages.send').length, todos0 = g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').length;
       await g.$('[data-sig-assign=s5]').click(); await g.page.waitForTimeout(300);
       await g.$('.sa-p[data-sa-user="sara@example.com"]').click(); await g.$('[data-sa-q]').fill(''); await g.$('[data-sa-q]').pressSequentially('ali'); await g.$('.sa-p[data-sa-user="ali@example.com"]').click(); await g.page.waitForTimeout(100);
       assert.equal(await g.$('.sa-p[aria-selected=true]:visible').count(), 1); assert.equal(await g.$('.sa-p[aria-selected=true]').count(), 2); assert.equal(await g.$('.sa-chip').count(), 2); assert.match(await g.$('.sa-modal').innerText(), /Employees: 2 chosen/);
@@ -382,12 +383,14 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       ok('assign to several: the list stays multi-select under a search, chosen employees show as removable chips, Send names the count');
       await g.$('[data-sa-note]').fill('Both of you, please.'); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
       const sends = g.log.filter(x => x[1] === 'messages.send').slice(sends0).map(x => x[2]);
-      assert.deepEqual(sends.map(s => s.conversationId), ['conv-ali', 'conv-sara']); assert.notEqual(sends[0].clientId, sends[1].clientId); assert.ok(sends.every(s => /^Both of you, please\.\n\nAssigned to you by CEO/.test(s.body)));
+      assert.deepEqual(sends.map(s => s.conversationId), ['conv-ali', 'conv-sara']); assert.notEqual(sends[0].clientId, sends[1].clientId);
+      assert.match(sends[0].body, /^Both of you, please\.\n\nAssigned to you by CEO/); assert.equal(sends[0].fileId, 'file-1'); assert.equal(sends[1].forwardOf, 'm1'); assert.equal(sends[1].fileId, undefined);
+      assert.equal(g.log.slice(L0).filter(x => x[1] === 'files.ticket').length, 1); assert.equal(g.log.slice(L0).filter(x => x[0] === 'upload').length, 1);
       assert.match(await g.$('.sa-ok').innerText(), /Sent to Ali Hassan, Sara Omar in Durar Messenger\. Added to their ToDo list\./);
       const todos = g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').slice(todos0); assert.equal(todos.length, 1); assert.deepEqual(JSON.parse(todos[0][4]), ['ali@example.com', 'sara@example.com']);
       await g.page.waitForTimeout(150); assert.equal(g.page.writes.filter(w => w[0] === 'frappe.desk.form.utils.add_comment' && /^Assigned to (Ali Hassan|Sara Omar) \(.*\) in Durar Messenger: Both of you/.test(w[1])).length, 2);
       await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); assert.match(await card5().innerText(), /Assigned to Sara Omar[\s\S]*Assigned to Ali Hassan/);
-      ok('send to several: one direct message each (own clientId), one ToDo assignment for both, a comment and a card line per person');
+      ok('send to several: the picture is uploaded once, the others get that message forwarded (Messenger allows 60 uploads an hour); one ToDo for both, a comment and a card line per person');
       /* one of three fails: the others are reached, the failure is named, and a retry goes only to the one who was missed */
       g.page.msgrFailUser = 'ali@example.com'; const n0 = g.log.filter(x => x[1] === 'messages.send').length;
       await g.$('[data-sig-justify=s6]').click(); await g.page.waitForTimeout(300);
@@ -399,6 +402,15 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       assert.deepEqual(g.log.filter(x => x[1] === 'messages.send').slice(n0).map(x => x[2].conversationId), ['conv-sara', 'conv-ali']);
       await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle();
       ok('partial failure: the others are sent, the missed employee is named with the reason, "Try the others again" sends only to them');
+    }
+    /* Messenger's upload limit (60 an hour) reached: the signal still goes out, as text with the reason and suggested action */
+    {
+      g.page.uploadLimit = true; const n0 = g.log.filter(x => x[1] === 'messages.send').length;
+      await g.$('[data-sig-assign=s2]').click(); await g.page.waitForTimeout(300); await g.$('.sa-p[data-sa-user="sara@example.com"]').click(); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
+      const m = g.log.filter(x => x[1] === 'messages.send').slice(n0); assert.equal(m.length, 1); assert.equal(m[0][2].fileId, undefined);
+      assert.match(m[0][2].body, /Assigned to you by CEO · Risk: Pipe 60: 3 days of stock left[\s\S]*Why: Rule and numbers for Pipe 60[\s\S]*Suggested action: Do something/);
+      assert.match(await g.$('.sa-modal').innerText(), /Sent as text, without the picture, to Sara Omar: Durar Messenger allows 60 picture uploads an hour/);
+      g.page.uploadLimit = false; await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); ok('upload limit reached: the signal is sent as text (reason, suggested action) and the popup says so');
     }
     /* signed in again elsewhere: the first request is refused as "Invalid Request"; the block renews its CSRF token from /app and sends once more */
     {
