@@ -9,7 +9,8 @@
 # Every 15 minutes: Server Script "ceo_signals_scheduled" (Scheduler Event, Cron */15 * * * *) is this same file with SCHEDULED = True. It runs as the
 # scheduler, skips the access check and only recalculates. Deploy both from this file.
 # Storage: DocType "CEO Signal" (one row per signal_key = rule + subject). A signal not produced by a run is marked
-# Resolved; a Dismissed one stays dismissed while the rule keeps producing it. Run bookkeeping: signal_key "system::run".
+# Resolved; a Dismissed one stays dismissed while the rule keeps producing it. An Actioned one comes back as Open when it
+# is still produced 7 days after being marked Actioned, or when it is produced again after a day without it. Run bookkeeping: signal_key "system::run".
 # Access: CFG["roles"] (or info@, the CEO's account). Reads use frappe.db.sql (company-wide figures for the CEO).
 # Balances: outstanding_amount is in the party account currency; it is converted only when that is not SAR (all companies are SAR).
 # Sandbox rules (live Server Script): no tuple unpacking, no augmented assignment, no attributes starting with "_".
@@ -1151,8 +1152,13 @@ def run_rules():
 def run_all():
     run_rules()
     existing = {}
-    for r in frappe.get_all("CEO Signal", fields=["name", "signal_key", "status"], limit_page_length=0):
+    for r in frappe.get_all("CEO Signal", fields=["name", "signal_key", "status", "status_on", "last_seen"], limit_page_length=0):
         existing[r.signal_key] = r
+    # An Actioned signal comes back as Open when the same problem is still detected 7 days after it was marked
+    # Actioned, or when it had cleared (not detected for a day) and is detected again.
+    week_ago = U.add_days(now, -7)
+    day_ago = U.add_days(now, -1)
+    reopened = 0
     seen = {}
     for s in EMIT:
         if s["signal_key"] in seen:
@@ -1165,6 +1171,14 @@ def run_all():
         if ex:
             if ex.status == "Resolved":
                 vals["status"] = "Open"
+            elif ex.status == "Actioned":
+                still = ex.status_on and U.get_datetime(ex.status_on) <= week_ago
+                recurred = ex.last_seen and U.get_datetime(ex.last_seen) <= day_ago
+                if still or recurred:
+                    vals["status"] = "Open"
+                    vals["status_on"] = now
+                    vals["status_note"] = "Back: still detected 7 days after it was marked Actioned" if still else "Back: detected again after it had cleared"
+                    reopened = reopened + 1
             frappe.db.set_value("CEO Signal", ex.name, vals, update_modified=False)
         else:
             vals["doctype"] = "CEO Signal"
@@ -1178,7 +1192,7 @@ def run_all():
         if k != "system::run" and k not in seen and r.status in ["Open", "Seen"]:
             frappe.db.set_value("CEO Signal", r.name, {"status": "Resolved", "status_on": now}, update_modified=False)
             resolved = resolved + 1
-    info = {"title": "Signals run", "kind": "System", "rule": "system::run", "department": "", "explanation": json.dumps({"errors": ERRS, "emitted": len(seen), "resolved": resolved}),
+    info = {"title": "Signals run", "kind": "System", "rule": "system::run", "department": "", "explanation": json.dumps({"errors": ERRS, "emitted": len(seen), "resolved": resolved, "reopened": reopened}),
             "score": 0, "last_seen": now, "status": "Resolved"}
     if existing.get("system::run"):
         frappe.db.set_value("CEO Signal", existing["system::run"].name, info, update_modified=False)
