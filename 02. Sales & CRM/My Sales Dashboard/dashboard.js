@@ -30,10 +30,11 @@
   };
   function L(s) { return LANG === 'ar' && Object.prototype.hasOwnProperty.call(AR, s) ? AR[s] : s; }
   var TEAM_ROLES = ['Sales Manager', 'Section Manager', 'CEO', 'Executive Manager', 'Sales Master Manager', 'Finance Manager'];
+  var FIN_ROLES = ['CEO', 'Executive Manager', 'Sales Master Manager', 'Finance Manager'];   // invoices / receivables (the API enforces the same)
   var APP = {
     key: '__dmsMySales',
     period: 'month',
-    tabs: [['overview', 'Overview'], ['actions', 'Priorities'], ['followups', 'Follow-ups & tasks'], ['quotes', 'Quotations'], ['orders', 'Sales Orders'], ['invoices', 'Invoices & Outstanding', TEAM_ROLES]].map(function (x) { return { id: x[0], en: x[1], ar: AR[x[1]], roles: x[2] }; })
+    tabs: [['overview', 'Overview'], ['actions', 'Priorities'], ['followups', 'Follow-ups & tasks'], ['quotes', 'Quotations'], ['orders', 'Sales Orders'], ['invoices', 'Invoices & Outstanding', FIN_ROLES]].map(function (x) { return { id: x[0], en: x[1], ar: AR[x[1]], roles: x[2] }; })
       .concat([{ id: 'team', en: 'Team', ar: AR.Team, roles: TEAM_ROLES }]),
     filters: [
       { k: 'company', en: 'Company', ar: AR.Company, options: function () { return (D.ms && D.ms.meta && D.ms.meta.companies) || []; } },
@@ -1204,19 +1205,19 @@
     var a = t && t.achievement, p = a == null ? 0 : Math.min(100, a);
     return kpi({ label: L('Sales vs target'), dot: a == null ? null : a >= 100 ? 'var(--dms-ok)' : a >= 70 ? '#d97706' : 'var(--dms-bad)', val: t && t.set ? esc(Math.round(a) + '%') : '—',
       sub: t && t.set ? esc(moneyS(t.achieved) + ' / ' + moneyS(t.amount)) : esc(L('No target set for this period.')),
-      foot: t && t.set ? '<span class="dms-prog"><i style="width:' + p.toFixed(1) + '%"></i></span>' : null, tip: t && t.basis, act: 'goto:orders' });
+      foot: t && t.set ? '<span class="dms-prog"><i style="width:' + p.toFixed(1) + '%"></i></span>' : null, tip: t && t.basis, act: fin() ? 'goto:orders' : null });
   }
   function cards(k, t) {
     if (!fin()) {
       return kpis([
         targetCard(t),
-        kpi({ label: L('Orders booked'), dot: 'var(--dms-royal)', val: cv(k.booked), sub: esc(num(k.orders) + ' ' + L('orders')), act: 'goto:orders' }),
+        kpi({ label: L('Orders booked'), dot: 'var(--dms-royal)', val: cv(k.booked), sub: esc(num(k.orders) + ' ' + L('orders')) }),
         kpi({ label: L('Target'), val: t && t.set ? cv(t.amount) : '—', sub: esc(t && t.set ? (t.remaining > 0 ? L('Remaining to target') + ' ' + moneyS(t.remaining) : L('Target reached')) : L('No target set for this period.')), tip: t && t.basis }),
-        kpi({ label: L('Quoted'), val: cv(k.quoted), sub: esc(num(k.quotations) + ' ' + L('quotations') + ' · ' + num(k.quotations_open) + ' ' + L('open')), act: 'goto:quotes' }),
-        kpi({ label: L('Quotations won'), val: num(k.quotations_won), sub: esc(k.quotations ? Math.round(100 * k.quotations_won / k.quotations) + '%' : '—'), act: 'goto:quotes' }),
-        kpi({ label: L('Open orders'), val: num(k.open_orders), sub: esc(moneyS(k.open_value) + ' ' + L('undelivered value') + (k.on_hold ? ' · ' + num(k.on_hold) + ' ' + L('on hold') : '')), act: 'goto:orders' }),
-        kpi({ label: L('Follow-ups due'), dot: n(k.followups_overdue) ? 'var(--dms-bad)' : null, val: num(n(k.followups_overdue) + n(k.followups_today)), sub: esc(num(k.followups_overdue) + ' ' + L('overdue') + ' · ' + num(k.followups_today) + ' ' + tr('today', 'اليوم')), act: 'goto:followups' }),
-        kpi({ label: L('Open tasks'), val: num(k.tasks_open), sub: esc(num(k.followups_open) + ' ' + L('Open follow-ups and tasks').toLowerCase()), act: 'goto:followups' })
+        kpi({ label: L('Quoted'), val: cv(k.quoted), sub: esc(num(k.quotations) + ' ' + L('quotations') + ' · ' + num(k.quotations_open) + ' ' + L('open')) }),
+        kpi({ label: L('Quotations won'), val: num(k.quotations_won), sub: esc(k.quotations ? Math.round(100 * k.quotations_won / k.quotations) + '%' : '—') }),
+        kpi({ label: L('Open orders'), val: num(k.open_orders), sub: esc(moneyS(k.open_value) + ' ' + L('undelivered value') + (k.on_hold ? ' · ' + num(k.on_hold) + ' ' + L('on hold') : '')) }),
+        kpi({ label: L('Follow-ups due'), dot: n(k.followups_overdue) ? 'var(--dms-bad)' : null, val: num(n(k.followups_overdue) + n(k.followups_today)), sub: esc(num(k.followups_overdue) + ' ' + L('overdue') + ' · ' + num(k.followups_today) + ' ' + tr('today', 'اليوم')) }),
+        kpi({ label: L('Open tasks'), val: num(k.tasks_open), sub: esc(num(k.followups_open) + ' ' + L('Open follow-ups and tasks').toLowerCase()) })
       ], true);
     }
     return kpis([
@@ -1269,7 +1270,7 @@
         shownNote('orders') + panel(L('Orders booked in the period'), table('t_so', 'orders', 'my_orders', [C.doc('Sales Order'), C.date('transaction_date'), C.cust, C.status('status'), C.date('delivery_date', 'Delivery'), C.pct('per_delivered', 'Delivered'), C.pct('per_billed', 'Billed'), C.val], [facet('status', 'Status')]));
     }
     if (x === 'invoices') {
-      if (!fin()) { return empty(tr('Invoices and receivables are shown to sales managers only.', 'الفواتير والمستحقات تظهر لمديري المبيعات فقط.')); }
+      if (!fin()) { return empty(tr('Invoices and receivables are not available for your role.', 'الفواتير والمستحقات غير متاحة لدورك.')); }
       var od = { k: 'days_overdue', h: L('Days overdue'), num: 1, s: function (r) { return n(r.days_overdue); }, r: function (r) { return n(r.days_overdue) > 0 ? '<span class="dms-num ms-late">' + num(r.days_overdue) + '</span>' : '<span class="dms-sm">—</span>'; }, c: function (r) { return n(r.days_overdue); } };
       return shownNote('outstanding') + panel(L('Outstanding invoices (today)'), table('t_out', 'outstanding', 'my_outstanding', [C.doc('Sales Invoice'), C.date('posting_date'), C.cust, C.status('status'), C.date('due_date', 'Due date'), od, C.val], [facet('status', 'Status')], 'days_overdue', -1)) +
         shownNote('invoices') + panel(L('Invoices in the period'), table('t_inv', 'invoices', 'my_invoices', [C.doc('Sales Invoice'), C.date('posting_date'), C.cust, { k: 'status', h: L('Status'), s: function (r) { return r.status || ''; }, r: function (r) { return st(r.is_return ? 'Return' : r.status); }, c: function (r) { return r.is_return ? 'Return' : r.status; } }, C.date('due_date', 'Due date'), C.val], [facet('status', 'Status')]));
@@ -1277,12 +1278,12 @@
     if (x === 'team') {
       if (d.meta.scope === 'own') { return empty(tr('The team view is for sales managers.', 'عرض الفريق مخصص لمديري المبيعات.')); }
       var m = function (f, h) { return { k: f, h: L(h), num: 1, s: function (r) { return n(r[f]); }, r: function (r) { return cv(r[f]); }, c: function (r) { return n(r[f]); } }; };
-      return panel(L('Sales by salesperson'), regTable({ id: 't_team', rows: d.team.filter(function (r) { return matchQ(r); }), pageSize: 25, file: 'sales_by_salesperson', text: function (r) { return [r.sales_person, r.employee_name, r.department].join(' '); }, facets: [facet('department', 'Department')], sk: 'invoiced', dir: -1, cols: [
+      return panel(L('Sales by salesperson'), regTable({ id: 't_team', rows: d.team.filter(function (r) { return matchQ(r); }), pageSize: 25, file: 'sales_by_salesperson', text: function (r) { return [r.sales_person, r.employee_name, r.department].join(' '); }, facets: [facet('department', 'Department')], sk: 'booked', dir: -1, cols: [
         { k: 'sales_person', h: L('Salesperson'), s: function (r) { return r.sales_person; }, r: function (r) { return '<b>' + bdi(r.sales_person) + '</b>' + (r.employee_name && r.employee_name !== r.sales_person ? '<div class="dms-sm">' + bdi(r.employee_name) + '</div>' : ''); }, c: function (r) { return r.sales_person; } },
         { k: 'department', h: L('Department'), s: function (r) { return r.department || ''; }, r: function (r) { return bdi(r.department || '—'); }, c: function (r) { return r.department; } },
         m('target', 'Target'), m('booked', 'Orders booked'), { k: 'achievement', h: L('Achievement'), num: 1, s: function (r) { return r.achievement == null ? -1 : n(r.achievement); }, r: function (r) { return r.achievement == null ? '<span class="dms-sm">—</span>' : '<span class="dms-num">' + Math.round(r.achievement) + '%</span>'; }, c: function (r) { return r.achievement == null ? '' : Math.round(r.achievement); } },
-        m('invoiced', 'Invoiced'), { k: 'quotations', h: L('Quotations'), num: 1, s: function (r) { return n(r.quotations); }, r: function (r) { return '<span class="dms-num">' + num(r.quotations) + '</span>'; }, c: function (r) { return n(r.quotations); } },
-        m('collected', 'Collected'), m('outstanding', 'Outstanding'), m('overdue', 'Overdue')] })) + note(esc(d.meta.basis));
+      ].concat(fin() ? [m('invoiced', 'Invoiced')] : []).concat([{ k: 'quotations', h: L('Quotations'), num: 1, s: function (r) { return n(r.quotations); }, r: function (r) { return '<span class="dms-num">' + num(r.quotations) + '</span>'; }, c: function (r) { return n(r.quotations); } },
+      ]).concat(fin() ? [m('collected', 'Collected'), m('outstanding', 'Outstanding'), m('overdue', 'Overdue')] : []) })) + note(esc(d.meta.basis));
     }
     return '';
   }

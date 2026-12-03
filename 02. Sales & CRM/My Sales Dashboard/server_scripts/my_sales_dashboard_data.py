@@ -7,8 +7,9 @@
 #   all  : a user with an ALL_ROLES role (or listed in CFG["full_access_users"]) sees every salesperson.
 #   A user with none of these gets "not linked" and no data.
 #   The optional sales_person argument can only narrow the scope, never widen it.
-#   A salesperson (own scope) gets quotations, sales orders and sales vs target ONLY: invoices, outstanding, overdue,
-#   collections and draft invoices are never queried or returned for them. Team / all scopes get everything.
+#   Invoices, outstanding, overdue, collections and draft invoices are queried and returned ONLY for the "all" scope
+#   (ALL_ROLES / full_access_users). Salespeople and team managers (Sales Manager / Section Manager - many of them are
+#   salespeople too) get quotations, sales orders, sales vs target, follow-ups and tasks only.
 #
 # Attribution and values (same rule as the CEO Command Centre sales tabs):
 #   Sales Order / Sales Invoice: standard Sales Team rows x allocated_percentage, base_net_total (company currency, before VAT).
@@ -22,9 +23,9 @@
 #   Collected = submitted Payment Entries posted in the period, allocated to the salesperson's invoices, x share
 #   (invoices settled by Journal Entry are not counted).
 #   Open orders = submitted, not Closed / Completed, less than 100% delivered (snapshot, not period).
-#   Target = Sales Person > Targets (Target Detail): yearly amount per brand and fiscal year, spread over the months by the
-#   row's Monthly Distribution (percentage per month), or evenly (1/12) when it has none. The period target is the sum of
-#   every calendar month the period touches, full-month amounts (not prorated). Not company-specific. Achieved = Booked.
+#   Target = Sales Person > Targets (Target Detail): target_amount is a MONTHLY target per brand (confirmed by the business
+#   3 Dec 2026), applied to every month of its fiscal year. The period target is the sum over every calendar month the
+#   period touches, full-month amounts (not prorated). Not company-specific. Achieved = Booked (Sales Orders).
 # Read-only. No document numbers outside the scope are ever returned.
 
 CFG = {
@@ -130,7 +131,7 @@ def sp_info(name):
 
 
 # ---------------- invoices (period + 12-month trend)
-FIN = scope != "own"   # invoices / receivables / collections are for managers only
+FIN = scope == "all"   # invoices / receivables / collections: CEO-level roles only
 inv = [] if not FIN else frappe.db.sql("""select si.name, si.posting_date, si.customer, si.customer_name, si.company, si.is_return, si.status,
         si.due_date, si.base_net_total * st.allocated_percentage / 100 as val, st.sales_person as sp
     from `tabSales Invoice` si join `tabSales Team` st on st.parent = si.name and st.parenttype = 'Sales Invoice'
@@ -184,7 +185,7 @@ def qopen(r):
 overdue = [r for r in outst if r.due_date and ds(r.due_date) < today_s]
 
 
-# ---------------- targets (Sales Person > Targets, yearly per brand, spread by Monthly Distribution)
+# ---------------- targets (Sales Person > Targets, monthly amount per brand)
 def month_keys(a, b):
     out = []
     y = U.cint(a[:4])
@@ -198,33 +199,20 @@ def month_keys(a, b):
     return out
 
 
-MONTH_NO = {"January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6, "July": 7, "August": 8,
-            "September": 9, "October": 10, "November": 11, "December": 12}
 p_months = month_keys(f_s, t_s)
 t_months = month_keys(trend_from, t_s)
 TGT = {}           # "YYYY-MM" -> amount (all salespeople in scope)
 TGT_SP = {}        # sales_person -> amount for the period months
 target_set = False
 try:
-    trows = frappe.db.sql("""select td.parent as sp, td.target_amount as amt, td.distribution_id as dist, fy.year_start_date as ys, fy.year_end_date as ye
+    trows = frappe.db.sql("""select td.parent as sp, td.target_amount as amt, fy.year_start_date as ys, fy.year_end_date as ye
         from `tabTarget Detail` td join `tabFiscal Year` fy on fy.name = td.fiscal_year
         where td.parenttype = 'Sales Person' and td.parentfield = 'targets' and td.parent in %(sp)s
           and ifnull(td.target_amount, 0) > 0 and fy.year_end_date >= %(qf)s and fy.year_start_date <= %(t)s""",
         {"sp": SP, "qf": min(q_from, trend_from), "t": t_s}, as_dict=True)
-    dists = list(set([r.dist for r in trows if r.dist]))
-    DIST = {}
-    if dists:
-        for d_ in frappe.db.sql("""select parent, month, percentage_allocation as pct from `tabMonthly Distribution Percentage`
-                where parent in %(d)s""", {"d": tuple(dists)}, as_dict=True):
-            DIST.setdefault(d_.parent, {})[MONTH_NO.get(d_.month, 0)] = flt(d_.pct)
     for r in trows:
-        months_fy = month_keys(ds(r.ys), ds(r.ye))
-        pct = DIST.get(r.dist) if r.dist else None
-        if pct and sum(pct.values()) <= 0:
-            pct = None
-        for mk in months_fy:
-            share = (pct.get(U.cint(mk[5:7]), 0.0) / 100.0) if pct else (1.0 / len(months_fy))
-            amt = flt(r.amt) * share
+        for mk in month_keys(ds(r.ys), ds(r.ye)):
+            amt = flt(r.amt)
             TGT[mk] = TGT.get(mk, 0.0) + amt
             if mk in p_months:
                 TGT_SP[r.sp] = TGT_SP.get(r.sp, 0.0) + amt
@@ -240,7 +228,7 @@ target = {
     "achievement": (booked_p / p_target * 100.0) if p_target > 0 else None,
     "remaining": max(p_target - booked_p, 0.0),
     "months": p_months,
-    "basis": "Target: Sales Person > Targets (yearly, per brand) spread by month with each row's Monthly Distribution (evenly if none), for every calendar month the period touches, not prorated. Achieved: Sales Orders booked in the period (your share, before VAT), all companies.",
+    "basis": "Target: Sales Person > Targets (monthly, per brand), summed over every calendar month the period touches, not prorated. Achieved: Sales Orders booked in the period (your share, before VAT), all companies.",
 }
 kpi = {
     "booked": booked_p,

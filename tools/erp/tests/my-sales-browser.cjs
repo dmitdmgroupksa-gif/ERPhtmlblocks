@@ -2,14 +2,16 @@
    my_sales_dashboard_data is mocked in its response shape. Three sessions:
    - salesperson (roles Salesman): scope "own" — quotations, orders and sales vs target only: no invoices / outstanding /
      collected (the API does not return them), no Invoices or Team tab, no salesperson filter, no salesperson column;
-   - sales manager (roles Sales Manager): scope "team" — Team tab with two salespeople, salesperson filter sent to the API;
+   - sales manager (roles Sales Manager / Section Manager, often a salesperson too): scope "team" — Team tab with two
+     salespeople, salesperson filter sent to the API, but still no invoices / receivables;
+   - CEO-level (roles CEO): scope "all" — the only scope with invoices, outstanding and collections;
    - unlinked user: a clear "not linked to a Sales Person" message, no figures.
    Priorities (own) = follow-ups overdue 1 + quotation expiring 1 + follow-up today 1 + open task 1 + orders on hold 1
    + orders past delivery 1 + open quotations 2 = 8 (no overdue-invoice action for a salesperson). */
 const { run, TODAY, add } = require('./dms-harness.cjs');
 const d = n => add(TODAY, n);
 function data(scope, sp) {
-  const FIN = scope !== 'own';
+  const FIN = scope === 'all';
   const mine = !sp || sp === 'Ali Hassan', S = mine ? 'Ali Hassan' : 'Omar Saleh';
   const rows = {
     quotations: [{ name: 'SAL-QTN-0001', transaction_date: d(-3), customer_name: 'Najd Builders', status: 'Open', workflow_state: 'Pending', valid_till: d(10), days_to_expiry: 10, mine: 1, value: 50000, sales_person: S },
@@ -29,15 +31,15 @@ function data(scope, sp) {
   const months = []; for (let i = 11; i >= 0; i--) { const x = new Date(TODAY + 'T00:00:00Z'); x.setUTCDate(1); x.setUTCMonth(x.getUTCMonth() - i); months.push(x.toISOString().slice(0, 7)); }
   return {
     meta: { scope, user: 'u@dm.test', from: d(-25), to: TODAY, today: TODAY, company: '', companies: ['Durar Masagh Trading Company'], row_limit: 500,
-      followup_errors: [], totals: { quotations: 3, orders: 1, open_orders: 3, invoices: 2, outstanding: 3 }, departments: scope === 'team' ? ['BMD - BUILDING - DMG'] : [],
-      sales_persons: [{ sales_person: 'Ali Hassan', employee_name: 'Ali Hassan', department: 'BMD - BUILDING - DMG' }].concat(scope === 'team' ? [{ sales_person: 'Omar Saleh', employee_name: 'Omar Saleh', department: 'BMD - BUILDING - DMG' }] : []),
-      options: scope === 'team' ? [{ sales_person: 'Ali Hassan', department: 'BMD - BUILDING - DMG' }, { sales_person: 'Omar Saleh', department: 'BMD - BUILDING - DMG' }] : [], finance: FIN, basis: 'Values are base_net_total x the Sales Team share.' },
+      followup_errors: [], totals: { quotations: 3, orders: 1, open_orders: 3, invoices: 2, outstanding: 3 }, departments: scope !== 'own' ? ['BMD - BUILDING - DMG'] : [],
+      sales_persons: [{ sales_person: 'Ali Hassan', employee_name: 'Ali Hassan', department: 'BMD - BUILDING - DMG' }].concat(scope !== 'own' ? [{ sales_person: 'Omar Saleh', employee_name: 'Omar Saleh', department: 'BMD - BUILDING - DMG' }] : []),
+      options: scope !== 'own' ? [{ sales_person: 'Ali Hassan', department: 'BMD - BUILDING - DMG' }, { sales_person: 'Omar Saleh', department: 'BMD - BUILDING - DMG' }] : [], finance: FIN, basis: 'Values are base_net_total x the Sales Team share.' },
     kpi: Object.assign({ booked: 30000, target: 60000, orders: 1, quotations: 3, quoted: 100000, quotations_won: 1, quotations_open: 2, open_orders: 3, open_value: 45000, on_hold: 1 },
       { followups_overdue: 1, followups_today: 1, followups_open: 3, tasks_open: 1 }, FIN ? { invoiced: 39000, invoices: 1, returns: -1000, collected: 25000, outstanding: 55000, outstanding_invoices: 3, overdue: 15000, overdue_invoices: 2, draft_invoices: 0 } : {}),
     target: { set: true, amount: 60000, achieved: 30000, achievement: 50, remaining: 30000, months: [TODAY.slice(0, 7)], basis: 'Target: CEO Sales Target (Overall).' },
     quote_states: [{ state: 'Pending', count: 1, value: 50000 }, { state: 'Approved', count: 1, value: 20000 }, { state: 'Accepted By Customer', count: 1, value: 30000 }],
     trend: months.map((m, i) => Object.assign({ month: m, booked: i === 11 ? 30000 : 8000 * (i % 3), target: 60000 }, FIN ? { invoiced: i === 11 ? 39000 : 10000 * (i % 4) } : {})),
-    team: scope === 'team' ? [{ sales_person: 'Ali Hassan', employee_name: 'Ali Hassan', department: 'BMD - BUILDING - DMG', invoiced: 39000, booked: 30000, target: 60000, achievement: 50, quoted: 100000, quotations: 3, collected: 25000, outstanding: 55000, overdue: 15000 },
+    team: scope !== 'own' ? [{ sales_person: 'Ali Hassan', employee_name: 'Ali Hassan', department: 'BMD - BUILDING - DMG', invoiced: 39000, booked: 30000, target: 60000, achievement: 50, quoted: 100000, quotations: 3, collected: 25000, outstanding: 55000, overdue: 15000 },
       { sales_person: 'Omar Saleh', employee_name: 'Omar Saleh', department: 'BMD - BUILDING - DMG', invoiced: 12000, booked: 0, target: 0, achievement: null, quoted: 5000, quotations: 1, collected: 0, outstanding: 2000, overdue: 0 }] : [],
     rows,
     followups: [{ src: 'lead', doctype: 'Lead Allocation', name: 'LA-0001', title: 'Najd Builders', detail: 'Eng. Fahad · Follow Up Required', priority: 'High', status: 'Follow Up', due: d(-3), due_time: '10:00', days: 3, sales_person: S },
@@ -60,6 +62,7 @@ run({
   build: () => ({ __scope: 'own' }),
   figures: async (t, H) => {
     const k = await Promise.all([0, 1, 2, 5, 6, 7].map(i => t.kpiVal(i)));
+    H.assert.equal(await t.$('button.dms-kpi').count(), 0); H.ok('salesperson: KPI cards are not links');
     H.assert.equal(k[0], '50%'); H.assert.match(k[1], /30.0K/); H.assert.match(k[2], /60.0K/); H.assert.equal(k[3], '3'); H.assert.equal(k[4], '2'); H.assert.equal(k[5], '1');
     H.ok('own figures: 50% of target, booked 30K, target 60K, 3 open orders, 2 follow-ups due, 1 open task');
     const all = await content(t); H.assert.doesNotMatch(all, /Invoiced|Outstanding|Overdue|Collected/); H.ok('salesperson sees no invoiced / outstanding / overdue / collected figures');
@@ -83,14 +86,19 @@ run({
   after: async H => {
     let t = await H.open({ __scope: 'team' }, { frappe: { user_roles: ['Sales Manager', 'Salesman'] } }); await t.idle();
     H.assert.match(await t.$('[data-ref="stamp"]').innerText(), /Your department · BMD - BUILDING - DMG/);
-    H.assert.match(await t.kpiVal(1), /39.0K/); H.ok('manager still sees invoiced figures');
-    await t.$('[data-act="tab"][data-v="invoices"]').click(); await t.idle();
-    H.assert.equal(await rowsIn(t, 't_out'), 3); H.assert.match(await t.$('[data-tbl="t_out"] tbody tr').first().innerText(), /ACC-SINV-0090[\s\S]*30/); H.ok('manager: outstanding sorted by days overdue');
+    H.assert.equal(await t.$('[data-act="tab"][data-v="invoices"]').count(), 0); H.assert.doesNotMatch(await content(t), /Invoiced|Outstanding|Collected/); H.assert.equal(await t.$('button.dms-kpi').count(), 0);
+    H.ok('sales / section manager: no invoices tab, no invoice figures, KPI cards not links');
     await t.$('[data-act="tab"][data-v="team"]').click(); await t.idle(); H.assert.equal(await rowsIn(t, 't_team'), 2); H.assert.match(await content(t), /Omar Saleh/); H.assert.match(await content(t), /Achievement[\s\S]*50%/);
     H.ok('sales manager: Team tab lists the department\'s salespeople');
     await t.$('[data-v="filters"]').click(); await t.$('select[data-fd="sp"]').selectOption('Omar Saleh'); await t.$('[data-act="fapply"]').click(); await t.idle();
     H.assert.equal(CALLS[CALLS.length - 1].sales_person, 'Omar Saleh'); H.ok('manager picks a salesperson; the pick goes to the API (which checks it against the department)');
+    H.assert.doesNotMatch(await t.$('[data-tbl="t_team"]').innerText(), /Invoiced|Outstanding|Collected/); H.ok('manager team table has no invoice columns');
     H.assert.deepEqual(t.errors, []); await H.shot(t.page, 'state-manager-1440', { fullPage: false }); await t.ctx.close();
+    t = await H.open({ __scope: 'all' }, { frappe: { user_roles: ['CEO'] } }); await t.idle();
+    H.assert.match(await t.kpiVal(1), /39.0K/); H.ok('CEO-level: invoiced figures shown');
+    await t.$('[data-act="tab"][data-v="invoices"]').click(); await t.idle();
+    H.assert.equal(await rowsIn(t, 't_out'), 3); H.assert.match(await t.$('[data-tbl="t_out"] tbody tr').first().innerText(), /ACC-SINV-0090[\s\S]*30/); H.ok('CEO-level: outstanding sorted by days overdue');
+    H.assert.deepEqual(t.errors, []); await t.ctx.close();
     t = await H.open({ __scope: 'none' }, { frappe: { user_roles: ['Sales User'] } }); await t.idle();
     H.assert.match(await t.$('[data-ref="content"]').innerText(), /not linked to a Sales Person/); H.assert.equal(await t.$('.dms-kpi').count(), 0);
     await t.ctx.close(); H.ok('unlinked user: a clear message and no figures');
