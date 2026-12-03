@@ -232,9 +232,28 @@
     'Sales Vs Target VS Collection Analysis Manual Date': 'target_m', 'Sales Vs Target VS Collection Analysis': 'target_m', 'DM Sales Report - Monthlyyy': 'sales_m',
     'DM - Outstanding - As Per Submitted Days and Payment Terms - Due Date': 'ar_age', 'DM - Outstanding - As Per Submitted Days and Payment Terms - Posting Date': 'ar_age',
     'DM Sales Report - Month Wise': 'sales_m', 'Weekly Collection Invoice Summary Report': 'receipts_w' };
+  /* Every POST to ERP goes through here. Signing in again in another tab (or after the session expired) gives the browser a new
+     session, and Frappe then refuses this page's old CSRF token with "Invalid Request" (CSRFTokenError). The current token is read
+     from a fresh /app page and the request is sent once more; a signed-out browser gets a plain "reload" message instead. */
+  async function freshCsrf() {
+    let tok = '';
+    try { const r = await fetch('/app', { credentials: 'same-origin', signal: controller.signal, headers: { Accept: 'text/html' } }); const m = /frappe\.csrf_token\s*=\s*["']([^"']+)["']/.exec(await r.text()); tok = m && m[1] !== 'None' ? m[1] : ''; }
+    catch (e) { if (e && e.name === 'AbortError') throw e; }
+    if (!tok) throw new Error(t('Your ERP session has changed. Reload the page and try again.'));
+    frappe.csrf_token = tok;
+  }
+  async function erpPost(method, body) {
+    const send = () => fetch('/api/method/' + method, { method: 'POST', body, credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
+    let res = await send();
+    if (res.status === 400 || res.status === 403) {
+      const j = await res.clone().json().catch(() => null);
+      if (j && j.exc_type === 'CSRFTokenError') { await freshCsrf(); res = await send(); }
+    }
+    return res;
+  }
   async function reportSparks() {
     try {
-      const res = await fetch('/api/method/ceo_report_sparks', { method: 'POST', credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
+      const res = await erpPost('ceo_report_sparks');
       let j = null; try { j = await res.json(); } catch (e) { /* non-JSON */ }
       if (!res.ok || !j || !j.message) throw new Error('HTTP ' + res.status);
       return { links: REPORT_LINKS, sparks: j.message };
@@ -244,7 +263,7 @@
     if (action === 'reports') return reportSparks();
     if (action === 'signals') return signalsLoad(false);
     const body = new URLSearchParams(Object.assign({ action, company: S.company || '', window: String(S.window), from_date: S.from, to_date: S.to }, args || {}));
-    const res = await fetch('/api/method/' + (action === 'insights' ? 'ceo_management_insights' : action === 'fin' ? 'ceo_finance' : API), { method: 'POST', body, credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
+    const res = await erpPost(action === 'insights' ? 'ceo_management_insights' : action === 'fin' ? 'ceo_finance' : API, body);
     let data = null;
     try { data = await res.json(); } catch (e) { /* non-JSON */ }
     if (!res.ok || !data || !data.message) {
@@ -688,8 +707,12 @@
   const SIG_KINDS = [['Risk', 'Risks'], ['Opportunity', 'Opportunities'], ['Anomaly', 'Anomalies'], ['Recommendation', 'Recommendations'], ['Financial Comment', 'Financial comments']];
   const SIG_GROUP = { collection_calls: 'Action suggestions', credit_hold: 'Action suggestions', reorder_list: 'Action suggestions', todo_backlog: 'Process improvements', quote_followup: 'Process improvements', supplier_price_gap: 'Cost optimisation', expense_growth: 'Cost optimisation',
     fin_margin_drop: 'Profitability', fin_net_loss: 'Profitability', fin_net_margin_ytd: 'Profitability', fin_cogs_vs_revenue: 'Profitability', fin_expense_jump: 'Profitability',
-    fin_revenue_ytd: 'Growth', fin_cash_drop: 'Cash & balance sheet', fin_dso_up: 'Cash & balance sheet', fin_inventory_build: 'Cash & balance sheet', fin_leverage: 'Cash & balance sheet' };
-  const SIG_DEPT = { sales: 'Sales', finance: 'Finance', procurement: 'Procurement', operations: 'Operations', people: 'People & Admin', it: 'IT & Assets', legal: 'Legal' };
+    fin_revenue_ytd: 'Growth', fin_cash_drop: 'Cash & balance sheet', fin_dso_up: 'Cash & balance sheet', fin_inventory_build: 'Cash & balance sheet', fin_leverage: 'Cash & balance sheet',
+    /* Admin & HR, Production and Logistics recommendations */
+    hr_decisions: 'Action suggestions', leave_unapproved: 'Process improvements', ticket_refunds: 'Cost optimisation',
+    wo_no_material: 'Action suggestions', wo_stale: 'Process improvements',
+    unbilled_deliveries: 'Action suggestions', insurance_claims: 'Cost optimisation', underused_vehicles: 'Cost optimisation' };
+  const SIG_DEPT = { sales: 'Sales', finance: 'Finance', procurement: 'Procurement', operations: 'Operations', people: 'Admin & HR', production: 'Production', logistics: 'Logistics', it: 'IT & Assets', legal: 'Legal' };
   const SIG_SVG = {
     alerts: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/></svg>',
     fin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M6 16l4-5 3 3 5-7M15 7h3v3" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -759,7 +782,7 @@
   /* ───────── Assign a signal: a picture of the card and the CEO's note go to an employee in Durar Messenger ─────────
      Sent through the durar_messenger Server Script as the signed-in user (the CEO's own account), with the same calls as the
      Messenger block: conversations.direct → files.ticket → upload the PNG → messages.send with the note as the picture's caption. */
-  Object.assign(AR, { 'Assign': 'إسناد', 'Assign to an employee': 'إسناد إلى موظف', 'Employee': 'الموظف', 'Search name, department or designation': 'ابحث بالاسم أو القسم أو المسمى',
+  Object.assign(AR, { 'Assign': 'إسناد', 'Assign to employees': 'إسناد إلى موظفين', 'Employee': 'الموظف', 'Search name, department or designation': 'ابحث بالاسم أو القسم أو المسمى',
     'Note (optional)': 'ملاحظة (اختيارية)', 'Send': 'إرسال', 'Sending…': 'جارٍ الإرسال…', 'Choose an employee': 'اختر موظفًا', 'Loading employees…': 'جارٍ تحميل الموظفين…',
     'No employee matches': 'لا يوجد موظف مطابق', 'Could not load employees:': 'تعذر تحميل الموظفين:', 'Could not send:': 'تعذر الإرسال:', 'Sent to': 'أُرسل إلى',
     'in Durar Messenger.': 'في مراسلة درر.', 'Sent from your own Durar Messenger account as a picture of this signal, with your note below it.': 'يُرسل من حسابك في مراسلة درر كصورة لهذا المؤشر، وملاحظتك أسفلها.',
@@ -767,9 +790,14 @@
     'Suggested action': 'الإجراء المقترح', 'Request justification': 'طلب تبرير', 'Justify': 'تبرير', 'Justification requested from': 'طُلب التبرير من', 'Justification requested by': 'طلب التبرير',
     'Message (optional)': 'الرسالة (اختيارية)', 'Added to their ToDo list.': 'وأُضيف إلى قائمة مهامه.', 'The message was sent, but the ToDo could not be added:': 'أُرسلت الرسالة، لكن تعذرت إضافة المهمة:',
     'It is also added to their ERP ToDo list.': 'ويُضاف أيضًا إلى قائمة مهامه في النظام.', 'Please reply with the reason for this and what you will do about it.': 'يرجى الرد بالسبب وما ستفعله حياله.', 'Assigned to': 'أُسند إلى', 'earlier': 'سابقة', 'You are signed in as': 'أنت مسجل الدخول باسم',
-    'which is not linked to an active Employee in ERP. Messages are sent from the signed-in account: sign in as info@dmgroupksa.com (the CEO) to assign, or link this user to an Employee record.': 'وهو غير مرتبط بموظف نشط في النظام. تُرسل الرسائل من الحساب المسجل: سجّل الدخول باسم info@dmgroupksa.com (الرئيس التنفيذي) للإسناد، أو اربط هذا المستخدم بسجل موظف.', 'First seen': 'أول ظهور', 'Score': 'الدرجة', 'Picture that will be sent': 'الصورة التي سترسل' });
+    'which is not linked to an active Employee in ERP. Messages are sent from the signed-in account: sign in as info@dmgroupksa.com (the CEO) to assign, or link this user to an Employee record.': 'وهو غير مرتبط بموظف نشط في النظام. تُرسل الرسائل من الحساب المسجل: سجّل الدخول باسم info@dmgroupksa.com (الرئيس التنفيذي) للإسناد، أو اربط هذا المستخدم بسجل موظف.', 'First seen': 'أول ظهور', 'Score': 'الدرجة', 'Picture that will be sent': 'الصورة التي سترسل',
+    'Employees': 'الموظفون', 'chosen': 'مختار', '(choose one or more)': '(اختر واحدًا أو أكثر)', 'Chosen employees': 'الموظفون المختارون', 'Remove': 'إزالة', 'Send to': 'إرسال إلى',
+    'Not sent to:': 'لم يُرسل إلى:', 'Try the others again': 'أعد المحاولة للباقين', 'Each employee gets their own direct message.': 'يصل كل موظف رسالة مباشرة خاصة به.',
+    'Your ERP session has changed. Reload the page and try again.': 'تغيرت جلسة النظام. أعد تحميل الصفحة وحاول مرة أخرى.', 'Production': 'الإنتاج', 'Logistics': 'اللوجستيات', 'Admin & HR': 'الإدارة والموارد البشرية' });
   const SIG_ASSIGNABLE = ['Risk', 'Opportunity', 'Anomaly', 'Recommendation', 'Financial Comment'];
-  const SA = { open: null, q: '', user: '', note: '', busy: false, done: '', error: '', people: null, loadErr: '', png: '', blob: null, clientId: '' };
+  /* users: the chosen employees, in the order they were picked; sent: user → name of those already messaged in this popup, so a
+     retry after a partial failure only goes to the rest; failed: user → reason */
+  const SA = { open: null, q: '', users: [], note: '', busy: false, done: '', error: '', people: null, loadErr: '', png: '', blob: null, clientId: '', sent: {}, failed: {} };
   const SIG_INK = { risk: ['#c0392b', '#a8321f'], opportunity: ['#18794e', '#17714a'], anomaly: ['#b7791f', '#7d5200'], recommendation: ['#2b4fc1', '#1d3a9f'], 'financial comment': ['#0f766e', '#0b5e58'] };
   const msgr = (operation, data) => post('durar_messenger', { operation, data: JSON.stringify(data || {}) });
   /* The signal card drawn on a canvas (light theme, whatever the ERP theme), so the employee sees what the CEO saw. */
@@ -849,7 +877,7 @@
   function saOpen(name, mode) {
     SA.open = name; SA.mode = mode || 'assign';
     const sub = saSubject(); if (!sub) { SA.open = null; return; }
-    SA.todo = ''; SA.q = ''; SA.user = ''; SA.note = ''; SA.busy = false; SA.done = ''; SA.error = ''; SA.blob = null; SA.png = '';
+    SA.todo = ''; SA.q = ''; SA.users = []; SA.sent = {}; SA.failed = {}; SA.note = ''; SA.busy = false; SA.done = ''; SA.error = ''; SA.blob = null; SA.png = '';
     SA.clientId = 'ceosig' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
     SA.returnFocus = (SA.mode === 'justify' ? 'sigjs:' : 'sigas:') + name;
     try { const cv = sigPicture(sub.card); SA.png = cv.toDataURL('image/png'); cv.toBlob(b => { if (SA.open === name) SA.blob = b; }, 'image/png'); } catch (e) { SA.error = e.message || String(e); }
@@ -867,31 +895,37 @@
   function saModal() {
     const sub = saSubject(); if (!sub) return '';
     const justify = SA.mode === 'justify';
-    const head = '<header class="sa-head"><div><h3 id="sa-t">' + t(justify ? 'Request justification' : 'Assign to an employee') + '</h3><p class="muted">' + esc(sub.head) + '</p></div><button type="button" class="cc-close" data-sa-close="1" data-fk="saclose" aria-label="' + t('Close') + '"' + (SA.busy ? ' disabled' : '') + '>' + icon('x') + '</button></header>';
+    const head = '<header class="sa-head"><div><h3 id="sa-t">' + t(justify ? 'Request justification' : 'Assign to employees') + '</h3><p class="muted">' + esc(sub.head) + '</p></div><button type="button" class="cc-close" data-sa-close="1" data-fk="saclose" aria-label="' + t('Close') + '"' + (SA.busy ? ' disabled' : '') + '>' + icon('x') + '</button></header>';
     const pic = SA.png ? '<img class="sa-pic" src="' + SA.png + '" alt="' + esc(t('Picture that will be sent')) + '">' : '';
+    const failedRows = () => Object.keys(SA.failed).map(u => '<li><b>' + esc(saName(u)) + '</b>: ' + esc(SA.failed[u]) + '</li>').join('');
     if (SA.done) return '<div class="cc-backdrop ap-modal-bg"></div><div class="ap-modal sa-modal" role="dialog" aria-modal="true" aria-labelledby="sa-t">' + head
       + '<p class="sa-ok" role="status">' + icon('check') + '<span>' + t('Sent to') + ' <b>' + esc(SA.done) + '</b> ' + t('in Durar Messenger.') + (SA.todo === 'ok' ? ' ' + t('Added to their ToDo list.') : '') + '</span></p>'
-      + (SA.todo && SA.todo !== 'ok' ? '<p class="cc-neg" role="alert">' + t('The message was sent, but the ToDo could not be added:') + ' ' + esc(SA.todo) + '</p>' : '') + pic
-      + '<footer><button type="button" class="cc-btn primary" data-sa-close="1" data-fk="sadone">' + t('Done') + '</button></footer></div>';
+      + (SA.todo && SA.todo !== 'ok' ? '<p class="cc-neg" role="alert">' + t('The message was sent, but the ToDo could not be added:') + ' ' + esc(SA.todo) + '</p>' : '')
+      + (Object.keys(SA.failed).length ? '<div class="cc-neg sa-fail" role="alert">' + t('Not sent to:') + '<ul>' + failedRows() + '</ul></div>' : '') + pic
+      + '<footer>' + (Object.keys(SA.failed).length ? '<button type="button" class="cc-btn" data-sa-retry="1" data-fk="saretry"' + (SA.busy ? ' disabled' : '') + '>' + t(SA.busy ? 'Sending…' : 'Try the others again') + '</button>' : '') + '<button type="button" class="cc-btn primary" data-sa-close="1" data-fk="sadone"' + (SA.busy ? ' disabled' : '') + '>' + t('Done') + '</button></footer></div>';
     const q = SA.q.toLowerCase();
     let people;
     if (SA.loadErr) people = '<p class="cc-neg" role="alert">' + (/active employees/i.test(SA.loadErr)
       ? t('You are signed in as') + ' <b data-raw>' + esc(me()) + '</b>, ' + t('which is not linked to an active Employee in ERP. Messages are sent from the signed-in account: sign in as info@dmgroupksa.com (the CEO) to assign, or link this user to an Employee record.').replace('info@dmgroupksa.com', '<b data-raw>info@dmgroupksa.com</b>')
       : t('Could not load employees:') + ' ' + esc(SA.loadErr)) + '</p>';
     else if (!SA.people) people = '<p class="muted" role="status">' + t('Loading employees…') + '</p>';
-    else people = '<div class="sa-people" role="listbox" aria-label="' + esc(t('Employee')) + '">' + SA.people.map(p => {
-      const ini = String(p.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
-      return '<button type="button" role="option" class="sa-p" data-sa-user="' + esc(p.user) + '" data-fk="sau:' + esc(p.user) + '" data-hay="' + esc(saHay(p)) + '" aria-selected="' + (SA.user === p.user) + '"' + (q && !saHay(p).includes(q) ? ' hidden' : '')
-        + (SA.busy ? ' disabled' : '') + '><span class="sa-av" aria-hidden="true">' + esc(ini) + '</span><span class="sa-pn"><b>' + esc(p.name) + '</b><small>' + esc([p.designation, p.department].filter(Boolean).join(' · ')) + '</small></span>' + (SA.user === p.user ? icon('check') : '') + '</button>';
+    else people = '<div class="sa-people" role="listbox" aria-multiselectable="true" aria-label="' + esc(t('Employees')) + '">' + SA.people.map(p => {
+      const ini = String(p.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase(), on = SA.users.includes(p.user);
+      return '<button type="button" role="option" class="sa-p" data-sa-user="' + esc(p.user) + '" data-fk="sau:' + esc(p.user) + '" data-hay="' + esc(saHay(p)) + '" aria-selected="' + on + '"' + (q && !saHay(p).includes(q) ? ' hidden' : '')
+        + (SA.busy ? ' disabled' : '') + '><span class="sa-av" aria-hidden="true">' + esc(ini) + '</span><span class="sa-pn"><b>' + esc(p.name) + '</b><small>' + esc([p.designation, p.department].filter(Boolean).join(' · ')) + '</small></span>' + (on ? icon('check') : '') + '</button>';
     }).join('') + '<p class="muted sa-none"' + (SA.people.some(p => !q || saHay(p).includes(q)) ? ' hidden' : '') + '>' + t('No employee matches') + '</p></div>';
-    const chosen = SA.people && SA.people.find(p => p.user === SA.user);
+    const chosen = SA.people ? SA.users.filter(u => SA.people.some(p => p.user === u)) : [];
+    /* the chosen employees as removable chips, so the CEO sees everyone who will get it while the list is filtered */
+    const chips = chosen.length ? '<div class="sa-chosen" role="group" aria-label="' + esc(t('Chosen employees')) + '">' + chosen.map(u => '<button type="button" class="sa-chip" data-sa-user="' + esc(u) + '" data-fk="sac:' + esc(u) + '"' + (SA.busy ? ' disabled' : '') + ' aria-label="' + esc(t('Remove') + ' ' + saName(u)) + '">' + esc(saName(u)) + (SA.sent[u] ? ' ' + icon('check') : '') + '<span aria-hidden="true">×</span></button>').join('') + '</div>' : '';
+    const sendLabel = SA.busy ? t('Sending…') : chosen.length > 1 ? t('Send to') + ' ' + n0(chosen.length) : t('Send');
     return '<div class="cc-backdrop ap-modal-bg"></div><div class="ap-modal sa-modal" role="dialog" aria-modal="true" aria-labelledby="sa-t">' + head + pic
-      + '<label class="ap-reason-box"><span>' + t('Employee') + (chosen ? ': <b>' + esc(chosen.name) + '</b>' : '') + '</span><input type="search" class="cc-input" data-sa-q data-fk="saq" autocomplete="off" placeholder="' + esc(t('Search name, department or designation')) + '" value="' + esc(SA.q) + '"' + (SA.busy ? ' disabled' : '') + '></label>' + people
+      + '<label class="ap-reason-box"><span>' + t('Employees') + (chosen.length ? ': <b>' + n0(chosen.length) + ' ' + t('chosen') + '</b>' : ' <span class="muted">' + t('(choose one or more)') + '</span>') + '</span><input type="search" class="cc-input" data-sa-q data-fk="saq" autocomplete="off" placeholder="' + esc(t('Search name, department or designation')) + '" value="' + esc(SA.q) + '"' + (SA.busy ? ' disabled' : '') + '></label>' + chips + people
       + '<label class="ap-reason-box">' + t(justify ? 'Message (optional)' : 'Note (optional)') + '<textarea data-sa-note data-fk="sanote" rows="3" maxlength="1500"' + (SA.busy ? ' disabled' : '') + '>' + esc(SA.note) + '</textarea></label>'
       + (SA.error ? '<p class="cc-neg" role="alert">' + t('Could not send:') + ' ' + esc(SA.error) + '</p>' : '')
-      + '<p class="cc-basis">' + t('Sent from your own Durar Messenger account as a picture of this signal, with your note below it.')
+      + (Object.keys(SA.failed).length && !SA.error ? '<div class="cc-neg sa-fail" role="alert">' + t('Not sent to:') + '<ul>' + failedRows() + '</ul></div>' : '')
+      + '<p class="cc-basis">' + t('Sent from your own Durar Messenger account as a picture of this signal, with your note below it.') + ' ' + t('Each employee gets their own direct message.')
       + ' ' + t(justify ? 'It asks for the reason and what they will do. Nothing is added to their ToDo list.' : 'It is also added to their ERP ToDo list.') + '</p>'
-      + '<footer><button type="button" class="cc-btn" data-sa-close="1" data-fk="sacancel"' + (SA.busy ? ' disabled' : '') + '>' + t('Cancel') + '</button><button type="button" class="cc-btn primary" data-sa-send="1" data-fk="sasend"' + (SA.busy || !chosen || !SA.png ? ' disabled' : '') + '>' + t(SA.busy ? 'Sending…' : 'Send') + '</button></footer></div>';
+      + '<footer><button type="button" class="cc-btn" data-sa-close="1" data-fk="sacancel"' + (SA.busy ? ' disabled' : '') + '>' + t('Cancel') + '</button><button type="button" class="cc-btn primary" data-sa-send="1" data-fk="sasend"' + (SA.busy || !chosen.length || !SA.png ? ' disabled' : '') + '>' + esc(sendLabel) + '</button></footer></div>';
   }
   function saFilter() {
     const q = SA.q.toLowerCase(); let any = false;
@@ -906,46 +940,67 @@
       : [t('Assigned to you by') + ' ' + who + ' · ' + sub.line, t('Please follow up and update me.')];
     return [SA.note, (SA.note ? '\n' : '') + ask[0], ask[1], link ? t('Open in ERP') + ': ' + link : ''].filter(Boolean).join('\n').slice(0, 3900);
   }
-  async function saSend() {
-    const sub = saSubject(); if (!sub || SA.busy || !SA.user) return;
-    SA.note = (host.querySelector('[data-sa-note]')?.value || '').trim().slice(0, 1500);
-    SA.busy = true; SA.error = ''; render();
-    const person = (SA.people || []).find(p => p.user === SA.user), justify = SA.mode === 'justify';
-    if (!person) { SA.busy = false; render(); return; }
+  /* One direct message per chosen employee (the panel has no "send to many"), one after the other so a failure names the person.
+     Those already reached in this popup are skipped on a retry; each keeps its own clientId, so a repeated request is not doubled. */
+  async function saSendOne(sub, blob, u) {
+    const { conversation } = await msgr('conversations.direct', { user: u });
+    const ticket = await msgr('files.ticket', { conversationId: conversation.id });
+    let res;
     try {
-      const blob = SA.blob || await new Promise((ok, no) => { try { const cv = sigPicture(sub.card); cv.toBlob(b => (b ? ok(b) : no(new Error(t('Upload failed.')))), 'image/png'); } catch (e) { no(e); } });
-      const { conversation } = await msgr('conversations.direct', { user: SA.user });
-      const ticket = await msgr('files.ticket', { conversationId: conversation.id });
-      let res;
-      try {
-        res = await fetch(ticket.url, { method: 'POST', mode: 'cors', credentials: 'omit', signal: controller.signal, body: blob,
-          headers: { 'Content-Type': 'image/png', 'X-File-Name': encodeURIComponent(String(sub.file).replace(/[^\w؀-ۿ -]+/g, ' ').trim().slice(0, 80) + '.png') } });
-      } catch (e) { if (disposed) return; throw new Error(t('Upload failed.')); }
-      const up = await res.json().catch(() => ({}));
-      if (!res.ok || !up.file || !up.file.id) throw new Error(up.error || t('Upload failed.'));
-      await msgr('messages.send', { conversationId: conversation.id, clientId: SA.clientId, body: saCaption(sub), fileId: up.file.id });
-      SA.done = person ? person.name : SA.user; SA.todo = '';
-      /* Assign also puts it on the employee's ERP ToDo list (the form's "Assigned To"); Justify only asks, so it does not */
+      res = await fetch(ticket.url, { method: 'POST', mode: 'cors', credentials: 'omit', signal: controller.signal, body: blob,
+        headers: { 'Content-Type': 'image/png', 'X-File-Name': encodeURIComponent(String(sub.file).replace(/[^\w؀-ۿ -]+/g, ' ').trim().slice(0, 80) + '.png') } });
+    } catch (e) { if (e && e.name === 'AbortError') throw e; throw new Error(t('Upload failed.')); }
+    const up = await res.json().catch(() => ({}));
+    if (!res.ok || !up.file || !up.file.id) throw new Error(up.error || t('Upload failed.'));
+    await msgr('messages.send', { conversationId: conversation.id, clientId: SA.clientId + '-' + SA.users.indexOf(u), body: saCaption(sub), fileId: up.file.id });
+  }
+  async function saSend() {
+    const sub = saSubject(); if (!sub || SA.busy) return;
+    const box = host.querySelector('[data-sa-note]'); if (box) SA.note = box.value.trim().slice(0, 1500);
+    const targets = SA.users.filter(u => !SA.sent[u] && (SA.people || []).some(p => p.user === u)); if (!targets.length) return;
+    SA.busy = true; SA.error = ''; render();
+    const justify = SA.mode === 'justify', newly = [];
+    let blob = SA.blob;
+    try { blob = blob || await new Promise((ok, no) => { try { const cv = sigPicture(sub.card); cv.toBlob(b => (b ? ok(b) : no(new Error(t('Upload failed.')))), 'image/png'); } catch (e) { no(e); } }); }
+    catch (e) { SA.error = e.message || String(e); SA.busy = false; render(); return; }
+    for (const u of targets) {
+      try { await saSendOne(sub, blob, u); SA.sent[u] = saName(u); delete SA.failed[u]; newly.push(u); }
+      catch (e) { if (disposed || (e && e.name === 'AbortError')) return; SA.failed[u] = e.message || String(e); }
+      if (disposed) return;
+    }
+    if (newly.length) {
+      /* Assign also puts it on each employee's ERP ToDo list (the form's "Assigned To"); Justify only asks, so it does not */
       if (!justify) {
-        try {
-          await post('frappe.desk.form.assign_to.add', { doctype: sub.doctype, name: sub.name, assign_to: JSON.stringify([SA.user]), description: esc(saCaption(sub)).replace(/\n/g, '<br>'), priority: 'High' });
-          SA.todo = 'ok';
-        } catch (e) { SA.todo = e.message || String(e); }
+        try { await post('frappe.desk.form.assign_to.add', { doctype: sub.doctype, name: sub.name, assign_to: JSON.stringify(newly), description: esc(saCaption(sub)).replace(/\n/g, '<br>'), priority: 'High' }); if (!SA.todo || SA.todo === 'ok') SA.todo = 'ok'; }
+        catch (e) { SA.todo = e.message || String(e); }
       }
-      const h = sub.holder; (h.assignments || (h.assignments = [])).push({ type: justify ? 'justify' : 'assign', to: SA.done, user: SA.user, on: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' '), by: me(), note: SA.note });
-      /* a record on the document itself; the message is already delivered, so a failure here is not shown */
-      post('frappe.desk.form.utils.add_comment', { reference_doctype: sub.doctype, reference_name: sub.name, content: esc((justify ? 'Justification requested from ' : 'Assigned to ') + SA.done + ' (' + SA.user + ') in Durar Messenger' + (SA.note ? ': ' + SA.note : '')), comment_email: me(), comment_by: (frappe.session && frappe.session.user_fullname) || me() }).catch(() => {});
-    } catch (e) { SA.error = e.message || String(e); }
-    if (disposed) return;
+      const h = sub.holder, on = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace('T', ' ');
+      for (const u of newly) {
+        (h.assignments || (h.assignments = [])).push({ type: justify ? 'justify' : 'assign', to: SA.sent[u], user: u, on, by: me(), note: SA.note });
+        /* a record on the document itself, one per person; the message is already delivered, so a failure here is not shown */
+        post('frappe.desk.form.utils.add_comment', { reference_doctype: sub.doctype, reference_name: sub.name, content: esc((justify ? 'Justification requested from ' : 'Assigned to ') + SA.sent[u] + ' (' + u + ') in Durar Messenger' + (SA.note ? ': ' + SA.note : '')), comment_email: me(), comment_by: (frappe.session && frappe.session.user_fullname) || me() }).catch(() => {});
+      }
+    }
+    const reached = SA.users.filter(u => SA.sent[u]).map(u => SA.sent[u]);
+    if (reached.length) SA.done = reached.join(', ');
+    else if (targets.length === 1) { SA.error = SA.failed[targets[0]]; SA.failed = {}; }   // one person: the reason, as before
     SA.busy = false; render();
   }
+  function saName(u) { const p = (SA.people || []).find(x => x.user === u); return p ? p.name : u; }
   function saClick(d) {
     if (d.sigAssign) { saOpen(d.sigAssign, 'assign'); return true; }
     if (d.sigJustify) { saOpen(d.sigJustify, 'justify'); return true; }
     if (!SA.open) return false;
     if (d.saClose) { saClose(); return true; }
-    if (d.saUser) { if (!SA.busy) { SA.note = host.querySelector('[data-sa-note]')?.value ?? SA.note; SA.user = d.saUser; SA.error = ''; render(); } return true; }
-    if (d.saSend) { saSend(); return true; }
+    if (d.saUser) {
+      if (!SA.busy && !SA.sent[d.saUser]) {
+        SA.note = host.querySelector('[data-sa-note]')?.value ?? SA.note;
+        SA.users = SA.users.includes(d.saUser) ? SA.users.filter(u => u !== d.saUser) : SA.users.concat(d.saUser);
+        delete SA.failed[d.saUser]; SA.error = ''; render();
+      }
+      return true;
+    }
+    if (d.saSend || d.saRetry) { saSend(); return true; }
     return false;
   }
   /* ───────── Finance Dashboard (CEO): a reporting month against a comparison month, from the General Ledger (server script
@@ -1477,7 +1532,7 @@
   const TIERS = [['urgent', 'Urgent — decide today'], ['high', 'High priority'], ['normal', 'Normal'], ['stale', 'Stale — overtaken by events']];
   const TIER_SHORT = { urgent: 'Urgent', high: 'High', normal: 'Normal', stale: 'Stale' };
   async function post(method, params) {
-    const res = await fetch('/api/method/' + method, { method: 'POST', body: new URLSearchParams(params), credentials: 'same-origin', signal: controller.signal, headers: { 'X-Frappe-CSRF-Token': frappe.csrf_token, Accept: 'application/json' } });
+    const res = await erpPost(method, new URLSearchParams(params));
     let data = null; try { data = await res.json(); } catch (e) { /* non-JSON */ }
     if (!res.ok || (data && data.exc)) {
       let msg = 'HTTP ' + res.status;

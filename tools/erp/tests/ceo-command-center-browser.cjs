@@ -92,7 +92,10 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       if (opts.signalsFail) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ exc_type: 'PermissionError', _server_messages: JSON.stringify([JSON.stringify({ message: "CEO signals are restricted to the CEO's team." })]) }) });
       r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: q.get('action') === 'set_status' ? { name: q.get('name'), status: q.get('status') } : SIGNALS(q.get('action')) }) }); });
     /* Durar Messenger relay and the panel's upload URL (assigning a signal) */
-    await page.route('**/api/method/durar_messenger', r => { const q = new URLSearchParams(r.request().postData()), op = q.get('operation'), data = JSON.parse(q.get('data') || '{}'); log.push(['msgr', op, data]);
+    await page.route('**/api/method/durar_messenger', r => { const q = new URLSearchParams(r.request().postData()), op = q.get('operation'), data = JSON.parse(q.get('data') || '{}'), tok = r.request().headers()['x-frappe-csrf-token']; log.push(['msgr', op, data, tok]);
+      /* signed in again in another tab: Frappe refuses the page's old CSRF token (page.csrf = the token the session now expects) */
+      if (page.csrf && tok !== page.csrf) return r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ exc_type: 'CSRFTokenError', _server_messages: JSON.stringify([JSON.stringify({ message: 'Invalid Request' })]) }) });
+      if (page.msgrFailUser && op === 'conversations.direct' && data.user === page.msgrFailUser) return r.fulfill({ status: 417, contentType: 'application/json', body: JSON.stringify({ exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: 'Only active employees can be added to a chat' })]) }) });
       if (page.msgrFail === op) return r.fulfill({ status: 417, contentType: 'application/json', body: JSON.stringify({ exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: op === 'directory' ? 'Messenger is available to active employees with an ERP user' : 'Messenger is unavailable. Check your connection and try again.' })]) }) });
       const out = op === 'directory' ? { people: [{ user: 'ceo@example.com', name: 'CEO' }, { user: 'sara@example.com', name: 'Sara Omar', department: 'Sales', designation: 'Sales Manager' }, { user: 'ali@example.com', name: 'Ali Hassan', department: 'Finance', designation: 'Credit Controller' }] }
         : op === 'conversations.direct' ? { conversation: { id: 'conv-' + data.user.split('@')[0] } } : op === 'files.ticket' ? { url: 'https://panel.test/api/messenger/v1/files?t=tk', maxBytes: 15728640 } : { message: { id: 'm1' } };
@@ -106,6 +109,8 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     await page.route('**/api/method/ceo_report_sparks', r => { log.push(['sparks']); if (opts.sparksFail) return r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: SPARKS }) }); });
     await page.route('**/api/method/ceo_management_insights', r => { log.push(['insights']); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: INSIGHTS }) }); });
     await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+    /* the desk page the block reads a renewed CSRF token from; signed out it is the login page, without one */
+    await page.route('http://cc.test/app', r => { log.push(['desk']); r.fulfill({ status: 200, contentType: 'text/html', body: page.csrf && !page.signedOut ? '<script>frappe.csrf_token = "' + page.csrf + '";</script>' : '<html>Login</html>' }); });
     await page.route('http://cc.test/', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html data-theme="' + (opts.dark ? 'dark' : 'light') + '"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:10px;background:#f3f4f6"><div id="t"></div></body></html>' }));
     await page.goto('http://cc.test/');
     await page.evaluate(({ html, css, state }) => {
@@ -357,6 +362,49 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     assert.doesNotMatch(await g.$('.sa-ok').innerText(), /ToDo/); await g.page.waitForTimeout(150); assert.equal(g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').length, todos);
     assert.ok(g.page.writes.some(w => w[0] === 'frappe.desk.form.utils.add_comment' && /Justification requested from Ali Hassan/.test(w[1]))); await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle();
     assert.match(await g.$('.cc-sig.k-anomaly').innerText(), /Justification requested from Ali Hassan/); ok('Justify beside Assign: asks for a justification, no ToDo, shown on the card');
+    /* several employees at once: each gets their own direct message; one ToDo call for all; a comment and a card line per person */
+    {
+      const card5 = () => g.$('.cc-sig').filter({ has: g.page.locator('[data-sig-assign=s5]') });
+      const sends0 = g.log.filter(x => x[1] === 'messages.send').length, todos0 = g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').length;
+      await g.$('[data-sig-assign=s5]').click(); await g.page.waitForTimeout(300);
+      await g.$('.sa-p[data-sa-user="sara@example.com"]').click(); await g.$('[data-sa-q]').fill(''); await g.$('[data-sa-q]').pressSequentially('ali'); await g.$('.sa-p[data-sa-user="ali@example.com"]').click(); await g.page.waitForTimeout(100);
+      assert.equal(await g.$('.sa-p[aria-selected=true]:visible').count(), 1); assert.equal(await g.$('.sa-p[aria-selected=true]').count(), 2); assert.equal(await g.$('.sa-chip').count(), 2); assert.match(await g.$('.sa-modal').innerText(), /Employees: 2 chosen/);
+      assert.equal(await g.$('.sa-people').getAttribute('aria-multiselectable'), 'true'); assert.match(await g.$('[data-sa-send]').innerText(), /Send to 2/);
+      await g.$('.sa-chip[data-sa-user="sara@example.com"]').click(); await g.page.waitForTimeout(80); assert.equal(await g.$('.sa-chip').count(), 1); assert.match(await g.$('[data-sa-send]').innerText(), /^Send$/);
+      await g.$('[data-sa-q]').fill(''); await g.$('.sa-p[data-sa-user="sara@example.com"]').click(); await g.page.waitForTimeout(80); assert.equal(await g.$('.sa-chip').count(), 2);
+      await shot(g.page, 'signals-assign-many-1440', false);
+      ok('assign to several: the list stays multi-select under a search, chosen employees show as removable chips, Send names the count');
+      await g.$('[data-sa-note]').fill('Both of you, please.'); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
+      const sends = g.log.filter(x => x[1] === 'messages.send').slice(sends0).map(x => x[2]);
+      assert.deepEqual(sends.map(s => s.conversationId), ['conv-ali', 'conv-sara']); assert.notEqual(sends[0].clientId, sends[1].clientId); assert.ok(sends.every(s => /^Both of you, please\.\n\nAssigned to you by CEO/.test(s.body)));
+      assert.match(await g.$('.sa-ok').innerText(), /Sent to Ali Hassan, Sara Omar in Durar Messenger\. Added to their ToDo list\./);
+      const todos = g.page.writes.filter(w => w[0] === 'frappe.desk.form.assign_to.add').slice(todos0); assert.equal(todos.length, 1); assert.deepEqual(JSON.parse(todos[0][4]), ['ali@example.com', 'sara@example.com']);
+      await g.page.waitForTimeout(150); assert.equal(g.page.writes.filter(w => w[0] === 'frappe.desk.form.utils.add_comment' && /^Assigned to (Ali Hassan|Sara Omar) \(.*\) in Durar Messenger: Both of you/.test(w[1])).length, 2);
+      await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); assert.match(await card5().innerText(), /Assigned to Sara Omar[\s\S]*Assigned to Ali Hassan/);
+      ok('send to several: one direct message each (own clientId), one ToDo assignment for both, a comment and a card line per person');
+      /* one of three fails: the others are reached, the failure is named, and a retry goes only to the one who was missed */
+      g.page.msgrFailUser = 'ali@example.com'; const n0 = g.log.filter(x => x[1] === 'messages.send').length;
+      await g.$('[data-sig-justify=s6]').click(); await g.page.waitForTimeout(300);
+      await g.$('.sa-p[data-sa-user="ali@example.com"]').click(); await g.$('.sa-p[data-sa-user="sara@example.com"]').click(); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
+      let tx = await g.$('.sa-modal').innerText(); assert.match(tx, /Sent to Sara Omar in Durar Messenger\./); assert.match(tx, /Not sent to:\s*Ali Hassan: Only active employees can be added to a chat/);
+      assert.equal(g.log.filter(x => x[1] === 'messages.send').length, n0 + 1); assert.ok(await g.$('[data-sa-retry]').isVisible());
+      g.page.msgrFailUser = null; await g.$('[data-sa-retry]').click(); await g.page.waitForTimeout(400);
+      tx = await g.$('.sa-modal').innerText(); assert.match(tx, /Sent to Ali Hassan, Sara Omar in Durar Messenger\./); assert.doesNotMatch(tx, /Not sent to/); assert.equal(await g.$('[data-sa-retry]').count(), 0);
+      assert.deepEqual(g.log.filter(x => x[1] === 'messages.send').slice(n0).map(x => x[2].conversationId), ['conv-sara', 'conv-ali']);
+      await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle();
+      ok('partial failure: the others are sent, the missed employee is named with the reason, "Try the others again" sends only to them');
+    }
+    /* signed in again elsewhere: the first request is refused as "Invalid Request"; the block renews its CSRF token from /app and sends once more */
+    {
+      g.page.csrf = 'fresh-1'; const n0 = g.log.filter(x => x[1] === 'messages.send').length;
+      await g.$('[data-sig-justify=s3]').click(); await g.page.waitForTimeout(300); await g.$('.sa-p[data-sa-user="sara@example.com"]').click(); await g.$('[data-sa-send]').click(); await g.$('.sa-ok').waitFor();
+      assert.equal(g.log.filter(x => x[1] === 'messages.send').length, n0 + 1); assert.equal(g.log.filter(x => x[1] === 'messages.send').pop()[3], 'fresh-1'); assert.equal(await g.page.evaluate(() => frappe.csrf_token), 'fresh-1');
+      await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); ok('"Invalid Request" (old CSRF token after a new sign-in): token renewed from the desk page, the message goes through');
+      g.page.csrf = 'fresh-2'; g.page.signedOut = true;
+      await g.$('[data-sig-justify=s3]').click(); await g.page.waitForTimeout(300); await g.$('.sa-p[data-sa-user="ali@example.com"]').click(); await g.$('[data-sa-send]').click(); await g.$('.sa-modal [role=alert]').waitFor();
+      assert.match(await g.$('.sa-modal [role=alert]').innerText(), /Could not send: Your ERP session has changed\. Reload the page and try again\./);
+      g.page.csrf = null; g.page.signedOut = false; await g.$('.sa-modal [data-sa-close]').first().click(); await g.idle(); ok('signed out meanwhile: a clear "reload the page" message instead of "Invalid Request"');
+    }
     await g.$('[data-sig-assign=s2]').click(); await g.page.waitForTimeout(200); await g.page.keyboard.press('Escape'); await g.page.waitForTimeout(100); assert.equal(await g.$('.sa-modal').count(), 0); ok('Escape closes the popup without sending');
     assert.ok(await g.noOverflow()); await shot(g.page, 'signals-1440'); assert.deepEqual(g.errors, []); await g.ctx.close();
     const v = await open({ width: 390, height: 900 }, { roles: ['CEO Command Center Viewer'] }); await v.idle(); await v.$('.cc-tabs [data-tab=signals]').click(); await v.idle();

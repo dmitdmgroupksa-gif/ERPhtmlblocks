@@ -5,6 +5,7 @@
 #                      when the last run is older than CFG["stale_hours"]
 #   action=refresh     recalculate now
 #   action=set_status  name, status (Open / Seen / Actioned / Dismissed), note
+#   action=preview     run the rules and return what they produce, without storing anything (for tuning thresholds)
 # Storage: DocType "CEO Signal" (one row per signal_key = rule + subject). A signal not produced by a run is marked
 # Resolved; a Dismissed one stays dismissed while the rule keeps producing it. Run bookkeeping: signal_key "system::run".
 # Access: CFG["roles"] (or info@, the CEO's account). Reads use frappe.db.sql (company-wide figures for the CEO).
@@ -24,7 +25,7 @@ if user == "Guest" or (user not in CFG["users"] and len([r for r in roles if r i
     frappe.throw("CEO signals are restricted to the CEO's team.", title="Not Permitted")
 fd = frappe.form_dict
 action = fd.get("action") or "list"
-if action not in ["list", "refresh", "set_status"]:
+if action not in ["list", "refresh", "set_status", "preview"]:
     frappe.throw("Unsupported action.")
 
 now = U.now_datetime()
@@ -536,6 +537,372 @@ def c_quote_discipline():
                  min(100, share * 60 + min(40, r.n / 200.0 * 40)), "Set a follow-up routine for open quotations (call before validity ends).", r.owner, "User", r.owner, share)
 
 
+# ------------------------------------------------------------------ Admin & HR (department "people")
+# Document fields as the Admin HR Dashboard reads them; a Saudi national needs no passport. "days" = how far ahead a coming
+# expiry is shown (Iqama renewals take longest).
+HR_DOCS = [["iqama", "Iqama / Saudi ID", "expiry_date", 60, 50], ["passport", "Passport", "passport_expiry_date", 60, 25],
+           ["insurance", "Medical insurance", "insurance_expiry_date", 30, 40], ["contract", "Employment contract", "agreement_expiry_date", 60, 25]]
+SAUDI = ["saudi", "saudi arabia", "saudi arabian", "المملكة العربية السعودية", "السعودية", "سعودي"]
+
+
+def names_list(rows, limit):
+    out = "; ".join(rows[:limit])
+    return out + ("; and " + str(len(rows) - limit) + " more" if len(rows) > limit else "")
+
+
+def hr_documents():
+    emps = sql("""select name, employee_name, custom_nationality nat, expiry_date, passport_expiry_date, insurance_expiry_date, agreement_expiry_date
+        from `tabEmployee` where status = 'Active'""")
+    for dd in HR_DOCS:
+        gone = []
+        due = []
+        for e in emps:
+            v = e.get(dd[2])
+            if not v or (dd[0] == "passport" and str(e.nat or "").strip().lower() in SAUDI):
+                continue
+            left = U.date_diff(v, today)
+            if left < 0:
+                gone.append([e.employee_name or e.name, left])
+            elif left <= dd[3]:
+                due.append([e.employee_name or e.name, left])
+        if not gone and not due:
+            continue
+        gone = sorted(gone, key=lambda x: x[1])
+        due = sorted(due, key=lambda x: x[1])
+        head = []
+        if gone:
+            head.append(str(len(gone)) + " expired")
+        if due:
+            head.append(str(len(due)) + " expire within " + str(dd[3]) + " days")
+        why = []
+        if gone:
+            why.append("Expired: " + names_list([x[0] + " (" + str(-x[1]) + " d ago)" for x in gone], 8) + ".")
+        if due:
+            why.append("Coming: " + names_list([x[0] + " (in " + str(x[1]) + " d)" for x in due], 8) + ".")
+        emit(dd[0], "Risk", "hr_documents", "people", dd[1] + ": " + ", ".join(head),
+             " ".join(why) + " Active employees only (Employee record, field " + dd[2] + ").",
+             dd[4] + min(50, 6 * len(gone) + 1.5 * len(due)), "Renew them, or update the Employee records if they were already renewed.", "HR / Government Relations", value=len(gone), baseline=len(due))
+
+
+def hr_vacation():
+    for r in sql("""select name, employee, employee_name, vacation_status vs, expected_rejoin_date er, revised_rejoin_date rr, reentry_expiry_date rx, days_overdue
+            from `tabEmployee Vacation Record` where vacation_status in ('Overdue', 'On Vacation')"""):
+        back = r.rr or r.er
+        who = r.employee_name or r.employee or r.name
+        if r.vs == "Overdue":
+            late = U.date_diff(T, back) if back else int(num(r.days_overdue))
+            if late < 3:
+                continue
+            emit(r.name, "Risk", "vacation_overdue", "people", who + ": " + str(late) + " days late back from vacation",
+                 "Was due back on " + str(back or "?") + "; the Employee Vacation Record still shows Overdue." + (" Re-entry visa expires " + str(r.rx) + "." if r.rx else ""),
+                 min(100, 40 + late), "Contact the employee; with no answer, start the absence procedure with Government Relations.", "HR", "Employee Vacation Record", r.name, late)
+        elif r.rx and back and U.date_diff(back, r.rx) > 0:
+            emit(r.name, "Risk", "reentry_before_return", "people", who + ": re-entry visa expires before the planned return",
+                 "On vacation; re-entry visa expires " + str(r.rx) + " but the return is planned for " + str(back) + " (" + str(U.date_diff(back, r.rx)) + " days later).",
+                 min(100, 60 + U.date_diff(back, r.rx)), "Extend the re-entry visa or bring the return date forward.", "Government Relations", "Employee Vacation Record", r.name, U.date_diff(back, r.rx))
+
+
+def hr_attrition():
+    rows = sql("select relieving_date, department from `tabEmployee` where relieving_date between %(f)s and %(t)s", {"f": d(-365), "t": T})
+    recent = [r for r in rows if str(r.relieving_date) >= d(-90)]
+    base = (len(rows) - len(recent)) / 3.0
+    if len(recent) >= 5 and len(recent) >= 1.5 * max(base, 1):
+        emit("90d", "Risk", "attrition_up", "people", str(len(recent)) + " employees left in 90 days (" + str(round(len(recent) / max(base, 1), 1)) + "× the usual quarter)",
+             "Relieving dates in the last 90 days against an average of " + str(round(base, 1)) + " a quarter over the 9 months before.",
+             min(100, 40 + (len(recent) / max(base, 1) - 1) * 40), "Ask HR for the exit reasons and the departments affected.", "HR Manager", value=len(recent), baseline=base)
+    head = {}
+    for r in sql("select department, count(*) n from `tabEmployee` where status = 'Active' group by department"):
+        head[r.department or ""] = r.n
+    gone = {}
+    for r in recent:
+        gone[r.department or ""] = gone.get(r.department or "", 0) + 1
+    for dep in gone:
+        size = head.get(dep, 0) + gone[dep]
+        if dep and gone[dep] >= 3 and gone[dep] >= 0.2 * size:
+            emit(dep, "Risk", "attrition_department", "people", dep + ": " + str(gone[dep]) + " of " + str(size) + " people left in 90 days",
+                 str(int(round(100.0 * gone[dep] / size))) + "% of the department (active now + left) has relieving dates in the last 90 days.",
+                 min(100, 40 + 100.0 * gone[dep] / size), "Talk to the department head about workload and why people leave.", "HR Manager", "Department", dep, gone[dep], size)
+
+
+def hr_payroll():
+    m0 = U.get_first_day(U.add_months(today, -1))
+    rows = sql("""select employee, max(employee_name) ename,
+        sum(case when start_date >= %(m0)s then base_gross_pay else 0 end) cur,
+        sum(case when start_date < %(m0)s then base_gross_pay else 0 end) / 3 base,
+        sum(case when start_date < %(m0)s then 1 else 0 end) n, sum(case when start_date >= %(m0)s then 1 else 0 end) n0
+        from `tabSalary Slip` where docstatus = 1 and start_date between %(f)s and %(t)s group by employee""",
+               {"m0": str(m0), "f": str(U.add_months(m0, -3)), "t": str(U.get_last_day(m0))})
+    cur = sum([num(r.cur) for r in rows])
+    base = sum([num(r.base) for r in rows])
+    slips = len([r for r in rows if r.n0])
+    before = sum([num(r.n) for r in rows]) / 3.0   # slips a month, on average, in the 3 months before
+    mon = mlabel(m0)
+    if not cur or (before and slips < 0.7 * before):
+        return   # payroll for the month not run (or only partly) yet
+    if base and abs(cur - base) >= 0.08 * base:
+        emit(str(m0), "Anomaly", "payroll_total", "people", "Payroll " + mon + " " + sar(cur) + ", " + pct_txt(100.0 * (cur - base) / base) + " on the usual month",
+             "Gross pay on submitted salary slips for " + mon + " (" + str(slips) + " slips) against an average of " + sar(base) + " over the 3 months before.",
+             min(100, 40 + abs(cur - base) / base * 200), "Ask HR which allowances, overtime or joiners explain the change.", "HR / Payroll", value=cur, baseline=base)
+    jumps = [r for r in rows if r.n == 3 and r.n0 and num(r.base) > 0 and num(r.cur) >= 1.3 * num(r.base) and num(r.cur) - num(r.base) >= 3000]
+    if jumps:
+        jumps = sorted(jumps, key=lambda x: -(num(x.cur) - num(x.base)))
+        extra = sum([num(r.cur) - num(r.base) for r in jumps])
+        emit(str(m0), "Anomaly", "payroll_jump", "people", str(len(jumps)) + " employees paid 30%+ above their usual in " + mon + " (" + sar(extra) + " extra)",
+             names_list([(r.ename or r.employee) + " " + sar(r.cur) + " vs " + sar(r.base) for r in jumps], 8) + ". Gross pay against the employee's own average over the 3 months before; only those with all 3 months.",
+             min(100, 30 + extra / 50000.0 * 70), "Check the overtime and one-off additions behind each one.", "HR / Payroll", value=extra)
+
+
+def hr_decisions():
+    rows = sql("""select name, employee_name, custom_probational_period_to pend, agreement_expiry_date cend from `tabEmployee` where status = 'Active'
+        and (custom_probational_period_to between %(t)s and %(p)s or agreement_expiry_date between %(t)s and %(c)s)""", {"t": T, "p": d(21), "c": d(60)})
+    if not rows:
+        return
+    prob = [r for r in rows if r.pend and T <= str(r.pend) <= d(21)]
+    cont = [r for r in rows if r.cend and T <= str(r.cend) <= d(60)]
+    parts = []
+    if prob:
+        parts.append("Probation ends: " + names_list([(r.employee_name or r.name) + " " + str(r.pend) for r in sorted(prob, key=lambda x: str(x.pend))], 6) + ".")
+    if cont:
+        parts.append("Contract ends: " + names_list([(r.employee_name or r.name) + " " + str(r.cend) for r in sorted(cont, key=lambda x: str(x.cend))], 6) + ".")
+    emit("upcoming", "Recommendation", "hr_decisions", "people", str(len(prob) + len(cont)) + " probation / contract decisions due",
+         " ".join(parts) + " Probation within 21 days, contracts within 60 days.", min(100, 30 + 8 * len(prob) + 5 * len(cont)),
+         "Line managers confirm, extend or end each one before the date.", "HR / line managers", value=len(prob) + len(cont))
+
+
+def hr_leave_unapproved():
+    rows = sql("""select name, employee_name, from_date, leave_approver_name ap from `tabLeave Application`
+        where docstatus = 0 and status = 'Open' and from_date between %(f)s and %(t)s order by from_date""", {"f": d(-60), "t": d(-1)})
+    if len(rows) < 5:
+        return
+    by = {}
+    for r in rows:
+        by[r.ap or "no approver"] = by.get(r.ap or "no approver", 0) + 1
+    top = sorted([[k, by[k]] for k in by], key=lambda x: -x[1])[:4]
+    emit("60d", "Recommendation", "leave_unapproved", "people", str(len(rows)) + " leave requests started but never approved",
+         "Leave Applications still open (not submitted) whose leave began in the last 60 days. Waiting most: " + ", ".join([x[0] + " (" + str(x[1]) + ")" for x in top]) + ".",
+         min(100, 30 + len(rows) / 2.0), "Approvers approve or reject them, so leave balances and payroll are right.", "HR / approvers", value=len(rows))
+
+
+def hr_ticket_refunds():
+    r = sql("select count(*) n, sum(refund_pending) v from `tabEmployee Vacation Record` where refund_pending > 0")[0]
+    if num(r.v) >= 1000:
+        emit("pending", "Recommendation", "ticket_refunds", "people", sar(r.v) + " in air-ticket refunds not yet received",
+             str(r.n) + " Employee Vacation Records show a refund pending from the airline.", min(100, 20 + num(r.v) / 20000.0 * 80),
+             "Claim the refunds from the airlines or the travel agent.", "HR / Admin", value=num(r.v))
+
+
+# ------------------------------------------------------------------ Production (department "production"): Work Orders and Manufacture entries
+def p_work_orders():
+    rows = sql("""select name, production_item, item_name, qty, produced_qty, status, planned_start_date ps, planned_end_date pe,
+        material_transferred_for_manufacturing mt, sales_order, company, stock_uom from `tabWork Order`
+        where docstatus = 1 and status in ('Not Started', 'In Process')""")
+    late = []
+    stale = []
+    waiting = []
+    for r in rows:
+        r.left = max(0, num(r.qty) - num(r.produced_qty))
+        if r.pe and str(r.pe)[:10] < T:
+            r.days = U.date_diff(T, r.pe)
+            if r.days > 60:
+                stale.append(r)
+            else:
+                late.append(r)
+        elif r.status == "Not Started" and num(r.mt) <= 0 and r.ps and str(r.ps)[:10] < d(-7):
+            r.days = U.date_diff(T, r.ps)
+            waiting.append(r)
+
+    def line(r):
+        return (r.item_name or r.production_item) + " " + str(round(r.left, 1)) + " " + (r.stock_uom or "") + " (" + r.name + ", " + str(r.days) + " d" + (", no material issued" if num(r.mt) <= 0 else "") + ")"
+    byco = {}
+    for r in late:
+        if r.company not in byco:
+            byco[r.company] = []
+        byco[r.company].append(r)
+    for c in byco:
+        xs = sorted(byco[c], key=lambda x: -x.days)
+        emit(c, "Risk", "wo_late", "production", str(len(xs)) + " work orders past their planned finish",
+             "Open work orders (not started or in process) whose planned end date passed in the last 60 days: " + names_list([line(r) for r in xs], 6) + ".",
+             min(100, 30 + 3 * len(xs) + sum([r.days for r in xs]) / len(xs)), "Ask the production manager for new finish dates and what is blocking each one.", "Production Manager", value=len(xs), company=c)
+    for r in sorted([x for x in late if x.sales_order], key=lambda x: -x.days)[:8]:
+        emit(r.name, "Risk", "wo_late_customer", "production", (r.item_name or r.production_item) + ": customer order " + r.sales_order + " waits on a late work order",
+             r.name + " planned to finish " + str(r.pe)[:10] + " (" + str(r.days) + " days ago); " + str(round(r.left, 1)) + " of " + str(round(num(r.qty), 1)) + " " + (r.stock_uom or "") + " still to make.",
+             min(100, 50 + r.days), "Agree a new date with the customer and expedite this work order.", "Production Manager / Sales", "Work Order", r.name, r.days, None, r.company)
+    if stale:
+        emit("stale", "Recommendation", "wo_stale", "production", str(len(stale)) + " work orders still open 60+ days after their planned finish",
+             "Most likely finished or abandoned but never closed, which overstates the production backlog and reserved material: " + names_list([line(r) for r in sorted(stale, key=lambda x: -x.days)], 6) + ".",
+             min(100, 20 + len(stale)), "Complete, stop or reschedule each one in ERP.", "Production Manager", value=len(stale))
+    if waiting:
+        emit("waiting", "Recommendation", "wo_no_material", "production", str(len(waiting)) + " work orders not started: no material issued",
+             "Planned to start more than 7 days ago, still Not Started and no material transferred for manufacturing: " + names_list([line(r) for r in sorted(waiting, key=lambda x: -x.days)], 6) + ".",
+             min(100, 30 + 3 * len(waiting)), "Issue the material or move the planned start date.", "Production / Stores", value=len(waiting))
+
+
+def p_output():
+    start = U.add_days(today, -((today.weekday() + 1) % 7) - 112)
+    rows = sql("""select se.company, se.posting_date dt, sum(sed.amount) v from `tabStock Entry Detail` sed join `tabStock Entry` se on se.name = sed.parent
+        where se.docstatus = 1 and se.purpose = 'Manufacture' and sed.is_finished_item = 1 and se.posting_date >= %(f)s and se.posting_date < %(t)s
+        group by se.company, se.posting_date""", {"f": str(start), "t": str(U.add_days(start, 112))})
+    per = {}
+    for r in rows:
+        w = int(U.date_diff(r.dt, start) / 7)
+        if r.company not in per:
+            per[r.company] = [0.0] * 16
+        per[r.company][w] = per[r.company][w] + num(r.v)
+    for c in per:
+        wk = per[c]
+        base = sum(wk[:12]) / 12.0
+        recent = sum(wk[12:]) / 4.0
+        if base >= 50000 and recent < 0.7 * base:
+            emit(c, "Risk", "production_output_down", "production", "Production output down " + str(int(round(100 * (1 - recent / base)))) + "% on the usual week",
+                 "Finished goods from Manufacture entries: " + sar(recent) + " a week over the last 4 full weeks against " + sar(base) + " a week over the 12 weeks before (" + c + ").",
+                 min(100, (1 - recent / base) * 120), "Ask the factory about orders, material and staff behind the drop.", "Production Manager", value=recent, baseline=base, company=c)
+
+
+def p_unit_cost():
+    rows = sql("""select sed.item_code, sed.item_name, se.posting_date, sed.valuation_rate rate, sed.transfer_qty q from `tabStock Entry Detail` sed
+        join `tabStock Entry` se on se.name = sed.parent where se.docstatus = 1 and se.purpose = 'Manufacture' and sed.is_finished_item = 1
+        and se.posting_date >= %(f)s and sed.transfer_qty > 0 and sed.valuation_rate > 0""", {"f": d(-210)})
+    hist = {}
+    now30 = {}
+    names = {}
+    for r in rows:
+        names[r.item_code] = r.item_name or r.item_code
+        if str(r.posting_date) < d(-30):
+            if r.item_code not in hist:
+                hist[r.item_code] = []
+            hist[r.item_code].append(num(r.rate))
+        else:
+            x = now30.get(r.item_code) or [0.0, 0.0]
+            now30[r.item_code] = [x[0] + num(r.rate) * num(r.q), x[1] + num(r.q)]
+    out = []
+    for it in now30:
+        h = hist.get(it) or []
+        if len(h) < 5 or not now30[it][1]:
+            continue
+        med = median(h)
+        unit = now30[it][0] / now30[it][1]
+        extra = (unit - med) * now30[it][1]
+        if med > 0 and unit >= 1.2 * med and extra >= 5000:
+            out.append([it, unit, med, extra, now30[it][1]])
+    for x in sorted(out, key=lambda y: -y[3])[:8]:
+        emit(x[0], "Anomaly", "production_cost_jump", "production", names[x[0]] + ": unit cost " + pct_txt(100.0 * (x[1] - x[2]) / x[2]) + " on its usual",
+             "Made in the last 30 days at " + str(round(x[1], 2)) + " a unit (" + str(round(x[4], 1)) + " units) against a median of " + str(round(x[2], 2)) + " over the 6 months before: " + sar(x[3]) + " more.",
+             min(100, 30 + x[3] / 50000.0 * 70), "Check the material prices, scrap and labour booked on these Manufacture entries.", "Production Manager / Costing", "Item", x[0], x[1], x[2])
+
+
+# ------------------------------------------------------------------ Logistics (department "logistics"): deliveries and fleet
+def l_late_orders():
+    rows = sql("""select name, customer, customer_name, delivery_date, base_net_total, per_delivered, company from `tabSales Order`
+        where docstatus = 1 and status in ('To Deliver and Bill', 'To Deliver') and delivery_date between %(f)s and %(t)s""", {"f": d(-180), "t": d(-3)})
+    out = []
+    for r in rows:
+        r.left = num(r.base_net_total) * (100 - num(r.per_delivered)) / 100.0
+        r.days = U.date_diff(T, r.delivery_date)
+        if r.left >= 20000:
+            out.append(r)
+    for r in sorted(out, key=lambda x: -(x.left * min(90, x.days)))[:10]:
+        emit(r.name, "Risk", "late_delivery", "logistics", (r.customer_name or r.customer) + ": " + sar(r.left) + " not delivered, " + str(r.days) + " days after the promised date",
+             "Sales order " + r.name + " was due for delivery on " + str(r.delivery_date) + "; " + str(int(round(num(r.per_delivered)))) + "% delivered so far.",
+             min(100, r.left / 500000.0 * 50 + min(50, r.days)), "Confirm stock and a delivery slot, and tell the customer the new date.", SP_OF.get(r.customer, "") or "Logistics", "Sales Order", r.name, r.left, None, r.company)
+
+
+def l_unbilled():
+    rows = sql("""select name, customer_name, posting_date, base_net_total * (100 - per_billed) / 100 v, company from `tabDelivery Note`
+        where docstatus = 1 and status = 'To Bill' and is_return = 0 and posting_date between %(f)s and %(t)s order by posting_date""", {"f": d(-365), "t": d(-7)})
+    tot = sum([num(r.v) for r in rows])
+    if tot >= 50000:
+        top = sorted(rows, key=lambda x: -num(x.v))
+        emit("to_bill", "Recommendation", "unbilled_deliveries", "logistics", str(len(rows)) + " delivered notes not invoiced: " + sar(tot),
+             "Delivery notes older than 7 days still To Bill: " + names_list([r.name + " " + (r.customer_name or "") + " " + sar(r.v) + " (" + str(r.posting_date) + ")" for r in top], 6) + ".",
+             min(100, 30 + tot / 500000.0 * 70), "Raise the sales invoices (or close the notes that will not be billed).", "Accounts / Sales coordinators", value=tot)
+
+
+def l_vehicle_docs():
+    docs = [["registration", "Vehicle registration (Istimara)", "registration_expiry"], ["insurance", "Vehicle insurance", "end_date"], ["mvpi", "Vehicle inspection (MVPI)", "mvpi_date"]]
+    cars = sql("""select name, license_plate, model, registration_expiry, end_date, mvpi_date from `tabVehicle`
+        where ifnull(custom_vehicle_status, '') in ('', 'Active') and ifnull(custom_for_sale, 0) = 0""")
+    for dd in docs:
+        gone = []
+        due = []
+        for c in cars:
+            v = c.get(dd[2])
+            if not v:
+                continue
+            left = U.date_diff(v, today)
+            label = (c.license_plate or c.name) + ((" " + c.model) if c.model else "")
+            if left < 0:
+                gone.append([label, left])
+            elif left <= 30:
+                due.append([label, left])
+        if not gone and not due:
+            continue
+        head = ([str(len(gone)) + " expired"] if gone else []) + ([str(len(due)) + " expire within 30 days"] if due else [])
+        emit(dd[0], "Risk", "vehicle_documents", "logistics", dd[1] + ": " + ", ".join(head),
+             ("Expired: " + names_list([x[0] + " (" + str(-x[1]) + " d ago)" for x in sorted(gone, key=lambda y: y[1])], 8) + ". " if gone else "")
+             + ("Coming: " + names_list([x[0] + " (in " + str(x[1]) + " d)" for x in sorted(due, key=lambda y: y[1])], 8) + ". " if due else "")
+             + "Active vehicles not for sale (Vehicle record, field " + dd[2] + ").",
+             min(100, 40 + 6 * len(gone) + 3 * len(due)), "Renew them before the vehicles are stopped, or update the Vehicle records.", "Fleet / Admin", value=len(gone), baseline=len(due))
+
+
+def l_accidents():
+    rows = sql("""select va.name, va.employee, e.employee_name, va.vehicle_name, va.liability, va.date, va.amount_status, va.insurance_amount, va.repair_cost
+        from `tabVehicle Accident` va left join `tabEmployee` e on e.name = va.employee where va.docstatus < 2 and va.date >= %(f)s""", {"f": d(-365)})
+    per = {}
+    for r in rows:
+        if r.liability == "Ours" and r.employee:
+            if r.employee not in per:
+                per[r.employee] = []
+            per[r.employee].append(r)
+    for emp in per:
+        xs = per[emp]
+        if len(xs) >= 2:
+            emit(emp, "Risk", "repeat_accidents", "logistics", (xs[0].employee_name or emp) + ": " + str(len(xs)) + " at-fault accidents in 12 months",
+                 "Vehicle Accident records with liability Ours: " + ", ".join([str(x.date) + " " + (x.vehicle_name or "") for x in xs]) + ".",
+                 min(100, 40 + 15 * len(xs)), "Driver review and refresher training; consider another role until then.", "Fleet / HR", "Employee", emp, len(xs))
+    pend = [r for r in rows if r.amount_status == "Pending" and num(r.insurance_amount) > 0]
+    tot = sum([num(r.insurance_amount) for r in pend])
+    if tot >= 10000:
+        emit("pending", "Recommendation", "insurance_claims", "logistics", sar(tot) + " in accident insurance claims still pending",
+             str(len(pend)) + " accidents in the last 12 months with the insurance amount not received: " + names_list([r.name + " " + str(r.date) + " " + sar(r.insurance_amount) for r in sorted(pend, key=lambda x: str(x.date))], 6) + ".",
+             min(100, 30 + tot / 100000.0 * 70), "Follow up the claims with the insurer (Najm / Taqdeer reports).", "Fleet / Admin", value=tot)
+
+
+def l_underused():
+    km = {}
+    for r in sql("select vehicle, sum(distance_km) km, count(*) n from `tabVehicle Daily Report` where report_date >= %(f)s group by vehicle", {"f": d(-30)}):
+        km[r.vehicle] = r
+    trips = {}
+    for r in sql("select vehicle, count(*) n from `tabDelivery Trip` where docstatus < 2 and departure_time >= %(f)s group by vehicle", {"f": d(-30)}):
+        trips[r.vehicle] = r.n
+    idle = []
+    for v in sql("""select name, license_plate, model, vehicle_service_type st from `tabVehicle` where ifnull(custom_vehicle_status, '') in ('', 'Active')
+            and ifnull(custom_for_sale, 0) = 0 and vehicle_service_type = 'Goods Carriage Vehicle'"""):
+        k = km.get(v.name)
+        if k and k.n >= 10 and num(k.km) < 300 and not trips.get(v.name):
+            idle.append([(v.license_plate or v.name) + ((" " + v.model) if v.model else ""), num(k.km)])
+    if len(idle) >= 2:
+        emit("30d", "Recommendation", "underused_vehicles", "logistics", str(len(idle)) + " goods vehicles almost unused for 30 days",
+             "Tracked (Vehicle Daily Report) but under 300 km and no delivery trip in the last 30 days: " + names_list([x[0] + " " + str(int(x[1])) + " km" for x in sorted(idle, key=lambda y: y[1])], 8) + ".",
+             min(100, 30 + 8 * len(idle)), "Move them to busier sites, or sell or return them.", "Fleet Manager", value=len(idle))
+
+
+def l_delivery_volume():
+    start = U.add_days(today, -((today.weekday() + 1) % 7) - 91)
+    rows = sql("select posting_date dt, count(*) n from `tabDelivery Note` where docstatus = 1 and is_return = 0 and posting_date >= %(f)s and posting_date < %(t)s group by posting_date",
+               {"f": str(start), "t": str(U.add_days(start, 91))})
+    wk = [0] * 13
+    for r in rows:
+        w = int(U.date_diff(r.dt, start) / 7)
+        wk[w] = wk[w] + r.n
+    med = median(wk[:12])
+    x = wk[12]
+    if med >= 20 and abs(x - med) > 0.35 * med:
+        last = str(U.add_days(start, 84))
+        emit("week|" + last, "Anomaly", "delivery_volume", "logistics", "Deliveries in the week of " + last + " " + ("below" if x < med else "above") + " normal: " + str(x) + " notes",
+             "Median of the 12 weeks before: " + str(int(med)) + " delivery notes a week. The week is outside ± 35%.",
+             min(100, abs(x - med) / med * 80), "Check whether trucks, drivers or stock held deliveries back." if x < med else "Check the fleet and drivers can keep up.", "Logistics Manager", value=x, baseline=med)
+
+
 # ------------------------------------------------------------------ run and store
 # ── Financial comments: General Ledger per company, the same figures as the "BS - P&L compare" tab (server script ceo_finance).
 # The last complete month against the month before, and the year to date against the same period last year.
@@ -743,7 +1110,7 @@ def c_financial():
                  90 if lev is None else 40 + min(50, (lev - 1) * 40), "Review borrowing, supplier credit and amounts due to group companies.", "Finance Manager / CEO", "Company", c, lev, None, c)
 
 
-def run_all():
+def run_rules():
     safe("customers", sales_people)
     safe("ar", load_ar)
     for spec in [["target_pace", r_target_pace], ["customer_payment_risk", r_customer_risk], ["cash_outlook", r_cash], ["supplier_delay", r_supplier_delay],
@@ -751,8 +1118,17 @@ def run_all():
                  ["credit_increase", o_credit], ["slow_stock", o_old_stock], ["daily_band", a_daily], ["price_leak", a_prices], ["duplicate_bill", a_dup_bills],
                  ["expense_spike", a_expenses], ["credit_note_spike", a_credit_notes], ["manual_journal", a_journals], ["collection_calls", c_call_list],
                  ["credit_hold", c_credit_hold], ["reorder_list", c_reorder], ["todo_backlog", c_todo], ["supplier_price_gap", c_supplier_prices],
-                 ["expense_growth", c_expense_growth], ["quote_followup", c_quote_discipline], ["financial", c_financial]]:
+                 ["expense_growth", c_expense_growth], ["quote_followup", c_quote_discipline], ["financial", c_financial],
+                 ["hr_documents", hr_documents], ["vacation", hr_vacation], ["attrition", hr_attrition], ["payroll", hr_payroll], ["hr_decisions", hr_decisions],
+                 ["leave_unapproved", hr_leave_unapproved], ["ticket_refunds", hr_ticket_refunds],
+                 ["work_orders", p_work_orders], ["production_output", p_output], ["production_cost", p_unit_cost],
+                 ["late_delivery", l_late_orders], ["unbilled_deliveries", l_unbilled], ["vehicle_documents", l_vehicle_docs], ["accidents", l_accidents],
+                 ["underused_vehicles", l_underused], ["delivery_volume", l_delivery_volume]]:
         safe(spec[0], spec[1])
+
+
+def run_all():
+    run_rules()
     existing = {}
     for r in frappe.get_all("CEO Signal", fields=["name", "signal_key", "status"], limit_page_length=0):
         existing[r.signal_key] = r
@@ -803,25 +1179,33 @@ def unescape(s):
     return s
 
 
-# Who each signal was sent to: the block writes a Comment "Assigned to <name> (<user>) in Durar Messenger[: <note>]"
-# on the CEO Signal after the message is delivered. Oldest first, so the last one is the latest.
+# Who each signal was sent to: the block writes one Comment per employee, "Assigned to <name> (<user>) in Durar Messenger[: <note>]"
+# or "Justification requested from <name> (<user>) in Durar Messenger[: <note>]", on the CEO Signal after the message is delivered.
+# Oldest first, so the last one is the latest.
 def attach_assignments(rows):
     names = [r.name for r in rows]
     if not names:
         return
     by = {}
     for c in sql("""select reference_name, content, creation, owner from `tabComment` where reference_doctype = 'CEO Signal'
-            and comment_type = 'Comment' and reference_name in %(n)s and content like %(p)s order by creation""", {"n": names, "p": "%Assigned to %"}):
+            and comment_type = 'Comment' and reference_name in %(n)s and (content like %(p)s or content like %(j)s) order by creation""",
+                 {"n": names, "p": "%Assigned to %", "j": "%Justification requested from %"}):
         text = unescape(U.strip_html(c.content or "")).strip()
-        at = text.find("Assigned to ")
+        kind = "assign"
+        lead = "Assigned to "
+        at = text.find(lead)
+        if at < 0:
+            kind = "justify"
+            lead = "Justification requested from "
+            at = text.find(lead)
         end = text.find(" in Durar Messenger")
         if at < 0 or end < 0:
             continue
-        who = text[at + 12:end]
+        who = text[at + len(lead):end]
         cut = who.rfind(" (")
         to_user = who[cut + 2:-1] if cut > 0 and who.endswith(")") else ""
         rest = text[end + 19:]
-        item = {"to": who[:cut] if cut > 0 else who, "user": to_user, "on": str(c.creation)[:16], "by": c.owner,
+        item = {"type": kind, "to": who[:cut] if cut > 0 else who, "user": to_user, "on": str(c.creation)[:16], "by": c.owner,
                 "note": rest[2:].strip()[:500] if rest.startswith(": ") else ""}
         if c.reference_name not in by:
             by[c.reference_name] = []
@@ -830,7 +1214,14 @@ def attach_assignments(rows):
         r["assignments"] = by.get(r.name) or []
 
 
-if action == "set_status":
+if action == "preview":
+    if user not in CFG["users"] and len([r for r in roles if r in ["CEO", "System Manager"]]) == 0:
+        frappe.throw("Only the CEO or a System Manager can preview the rules.", title="Not Permitted")
+    run_rules()
+    only = fd.get("rules") or ""
+    keep = [s for s in EMIT if not only or s["rule"] in only.split(",")]
+    frappe.response["message"] = {"signals": keep, "errors": ERRS, "count": len(EMIT)}
+elif action == "set_status":
     if user not in CFG["users"] and len([r for r in roles if r in ["CEO", "System Manager", "Finance Manager"]]) == 0:
         frappe.throw("Only the CEO, the Finance Manager or a System Manager can change a signal's status.", title="Not Permitted")
     name = fd.get("name") or ""
