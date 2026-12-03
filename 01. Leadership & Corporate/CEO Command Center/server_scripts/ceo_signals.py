@@ -6,12 +6,15 @@
 #   action=refresh     recalculate now
 #   action=set_status  name, status (Open / Seen / Actioned / Dismissed), note
 #   action=preview     run the rules and return what they produce, without storing anything (for tuning thresholds)
+# Every 15 minutes: Server Script "ceo_signals_scheduled" (Scheduler Event, Cron */15 * * * *) is this same file with SCHEDULED = True. It runs as the
+# scheduler, skips the access check and only recalculates. Deploy both from this file.
 # Storage: DocType "CEO Signal" (one row per signal_key = rule + subject). A signal not produced by a run is marked
 # Resolved; a Dismissed one stays dismissed while the rule keeps producing it. Run bookkeeping: signal_key "system::run".
 # Access: CFG["roles"] (or info@, the CEO's account). Reads use frappe.db.sql (company-wide figures for the CEO).
 # Balances: outstanding_amount is in the party account currency; it is converted only when that is not SAR (all companies are SAR).
 # Sandbox rules (live Server Script): no tuple unpacking, no augmented assignment, no attributes starting with "_".
 
+SCHEDULED = False
 CFG = {
     "roles": ["CEO", "System Manager", "Finance Manager", "CEO Command Center Viewer"],
     "users": ["info@dmgroupksa.com"],
@@ -21,11 +24,11 @@ CFG = {
 U = frappe.utils
 user = frappe.session.user
 roles = [r.role for r in frappe.get_all("Has Role", filters={"parent": user, "parenttype": "User"}, fields=["role"])]
-if user == "Guest" or (user not in CFG["users"] and len([r for r in roles if r in CFG["roles"]]) == 0):
+if not SCHEDULED and (user == "Guest" or user not in CFG["users"] and len([r for r in roles if r in CFG["roles"]]) == 0):
     frappe.throw("CEO signals are restricted to the CEO's team.", title="Not Permitted")
-fd = frappe.form_dict
-action = fd.get("action") or "list"
-if action not in ["list", "refresh", "set_status", "preview"]:
+fd = frappe.form_dict or {}
+action = "scheduled" if SCHEDULED else (fd.get("action") or "list")
+if action not in ["list", "refresh", "set_status", "preview", "scheduled"]:
     frappe.throw("Unsupported action.")
 
 now = U.now_datetime()
@@ -1214,7 +1217,9 @@ def attach_assignments(rows):
         r["assignments"] = by.get(r.name) or []
 
 
-if action == "preview":
+if action == "scheduled":
+    run_all()
+elif action == "preview":
     if user not in CFG["users"] and len([r for r in roles if r in ["CEO", "System Manager"]]) == 0:
         frappe.throw("Only the CEO or a System Manager can preview the rules.", title="Not Permitted")
     run_rules()

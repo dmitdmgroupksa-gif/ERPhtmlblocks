@@ -117,6 +117,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       if (state) localStorage.setItem('cc-v2-state', JSON.stringify(state));
       const sh = document.querySelector('#t').attachShadow({ mode: 'open' }); sh.innerHTML = '<style>' + css + '</style>' + html; window.root_element = sh;
       window.frappe = { csrf_token: 't', session: { user: 'ceo@example.com', user_fullname: 'CEO' }, datetime: { get_today: () => '2026-11-17' }, set_route: (...a) => { window.__route = a; }, show_alert: () => {}, msgprint: () => {} }; window.__ = s => s;
+      window.open = (u, t, f) => { (window.__opened = window.__opened || []).push([u, t, f]); return null; };   // new-tab links, recorded
     }, { html: SRC.html, css: SRC.css, state: opts.state });
     if (opts.roles) await page.evaluate(r => { window.frappe.user_roles = r; }, opts.roles);
     await page.addScriptTag({ content: SRC.js });
@@ -312,7 +313,12 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
   /* Signals tab: pillars, filters, status changes, recalculation */
   {
     const g = await open({ width: 1440, height: 1000 }, { roles: ['CEO'] }); await g.idle();
+    /* every link opens in a new tab: records and lists by URL, never by routing this tab away */
+    await g.$('.cc-row').first().click(); await g.$('.cc-drawer').waitFor(); assert.equal(await g.$('.cc-drawer [data-route-form]').count(), 1); await g.$('.cc-drawer [data-route-form]').click(); await g.page.waitForTimeout(80);
+    const opened = await g.page.evaluate(() => window.__opened || []); assert.equal(opened.length, 1); assert.match(opened[0][0], /^\/app\/[a-z0-9-]+(\/|\?|$)/); assert.equal(opened[0][1], '_blank');
+    assert.equal(await g.page.evaluate(() => window.__route), undefined); await g.page.keyboard.press('Escape'); await g.idle(); ok('new tab: Open record in the evidence drawer opens the form in a new tab; the Command Centre stays put');
     await g.$('.cc-tabs [data-tab=signals]').click(); await g.idle();
+    assert.ok(await g.$('a[href]').count() > 0); assert.deepEqual(await g.$('a[href]').evaluateAll(as => as.filter(a => a.target !== '_blank' || !/noopener/.test(a.rel)).map(a => a.getAttribute('href'))), []); ok('new tab: every link on the page has target=_blank (noopener)');
     let tx = await g.$('.cc-view').innerText();
     assert.doesNotMatch(tx, /Reports & Dashboards/); assert.match(tx, /Financial Comments[\s\S]*Predictive Alerts[\s\S]*Risks\s*2[\s\S]*Opportunities\s*1[\s\S]*Anomalies\s*1[\s\S]*Recommendations[\s\S]*Action suggestions\s*1[\s\S]*Cost optimisation\s*1/);
     assert.equal(await g.$('.cc-sig').count(), 7); assert.match(tx, /1 rules could not run: slow_stock/); ok('signals: pillars with counts, 7 open signals, failed rule named');

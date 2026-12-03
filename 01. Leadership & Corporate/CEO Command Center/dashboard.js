@@ -139,7 +139,7 @@
     'Action suggestions': 'إجراءات مقترحة', 'Process improvements': 'تحسين الإجراءات', 'Cost optimisation': 'تحسين التكاليف', 'Risk': 'مخاطرة', 'Opportunity': 'فرصة', 'Anomaly': 'حالة شاذة', 'Recommendation': 'توصية',
     'All departments': 'كل الأقسام', 'Show handled (30 days)': 'عرض المعالجة (30 يومًا)', 'Show open': 'عرض المفتوحة', 'Show more': 'عرض المزيد', 'Why': 'السبب', 'Suggested': 'المقترح', 'Who': 'المسؤول',
     'First seen': 'أول ظهور', 'Mark seen': 'تمت المشاهدة', 'Actioned': 'تم الإجراء', 'Dismiss': 'تجاهل', 'Reopen': 'إعادة فتح', 'Recalculate now': 'إعادة الحساب الآن', 'Recalculating…': 'جارٍ إعادة الحساب…',
-    'recalculated when opened after 12 hours': 'يعاد الحساب عند الفتح بعد 12 ساعة', 'rules could not run': 'قواعد تعذر تشغيلها', 'New signals': 'مؤشرات جديدة', 'Signal type': 'نوع المؤشر',
+    'recalculated every 15 minutes': 'يعاد الحساب كل 15 دقيقة', 'rules could not run': 'قواعد تعذر تشغيلها', 'New signals': 'مؤشرات جديدة', 'Signal type': 'نوع المؤشر',
     'Rule-based, no AI: each signal shows the rule and the numbers behind it. Calculated at': 'قائمة على قواعد، دون ذكاء اصطناعي: كل مؤشر يعرض القاعدة والأرقام. حُسبت في',
     'No open signals for this filter': 'لا توجد مؤشرات مفتوحة لهذا الفلتر', 'Nothing handled in the last 30 days': 'لا شيء معالج خلال آخر 30 يومًا', 'Score: urgency or value, 0–100': 'الدرجة: الإلحاح أو القيمة، 0–100',
     'Could not update:': 'تعذر التحديث:', 'Could not recalculate:': 'تعذرت إعادة الحساب:', 'Open': 'فتح' });
@@ -742,7 +742,7 @@
     const list = pool.length ? '<div class="cc-sigs">' + pool.slice(0, SG.n).map(sigCard).join('') + '</div>' + (pool.length > SG.n ? '<p class="cc-center"><button class="cc-btn" data-sig-more="1">' + t('Show more') + ' (' + n0(pool.length - SG.n) + ')</button></p>' : '')
       : stateBox('', SG.handled ? 'Nothing handled in the last 30 days' : 'No open signals for this filter', '');
     const errs = Object.keys(d.errors || {});
-    const foot = '<p class="cc-basis">' + esc(t('Rule-based, no AI: each signal shows the rule and the numbers behind it. Calculated at')) + ' ' + esc(String(d.last_run || '').slice(0, 16)) + ' · ' + esc(t('recalculated when opened after 12 hours'))
+    const foot = '<p class="cc-basis">' + esc(t('Rule-based, no AI: each signal shows the rule and the numbers behind it. Calculated at')) + ' ' + esc(String(d.last_run || '').slice(0, 16)) + ' · ' + esc(t('recalculated every 15 minutes'))
       + ' <button type="button" class="cc-link" data-sig-refresh="1"' + (S.sigBusy ? ' disabled' : '') + '>' + t(S.sigBusy ? 'Recalculating…' : 'Recalculate now') + '</button>' + (errs.length ? ' · <span class="cc-neg">' + n0(errs.length) + ' ' + t('rules could not run') + ': ' + esc(errs.join(', ')) + '</span>' : '') + '</p>';
     return h + panel(t('Signals'), bar + list, n0(pool.length)) + foot;
   }
@@ -1518,10 +1518,15 @@
     try { S.drill[a.key] = await call('drilldown', { doctype: a.doctype, name: a.name }); } catch (e) { S.drill[a.key] = { error: e.message }; }
     if (S.drawer === a) render();
   }
+  /* The CEO wants every link from this page in a new tab, so the Command Centre stays where it was. Records and lists open by
+     URL (/app/<doctype>/<name>, /app/<doctype>?field=value); Frappe's list view reads its filters from the query string, an
+     operator other than "=" as a JSON [operator, value]. Anchors get target=_blank in render(). */
+  const openTab = url => { window.open(url, '_blank', 'noopener'); };
+  function openForm(doctype, name) { if (doctype && name) openTab(anSlug(doctype) + '/' + encodeURIComponent(name)); }
   function openList(spec) {
     if (!spec) return;
-    const opts = {}; (spec.filters || []).forEach(f => { opts[f[0]] = f[1] === '=' ? f[2] : [f[1], f[2]]; });
-    frappe.route_options = opts; frappe.set_route('List', spec.doctype);
+    const q = new URLSearchParams(); (spec.filters || []).forEach(f => q.append(f[0], f[1] === '=' ? f[2] : JSON.stringify([f[1], f[2]])));
+    openTab(anSlug(spec.doctype) + (String(q) ? '?' + q : ''));
   }
 
   /* ───────── Approvals inbox ─────────
@@ -1672,7 +1677,7 @@
     if (d.apact) { const a = apItems().find(x => x.key === d.apact); if (a) apStart([a], d.apaction, false); return true; }
     if (d.apopen) { apOpen(d.apopen); return true; }
     if (d.apclose) { AP.open = null; render(); return true; }
-    if (d.apform) { const a = apItems().find(x => x.key === d.apform); if (a) frappe.set_route('Form', a.doctype, a.name); return true; }
+    if (d.apform) { const a = apItems().find(x => x.key === d.apform); if (a) openForm(a.doctype, a.name); return true; }
     if (d.apcancel) { AP.confirm = null; render(); return true; }
     if (d.apgo) { apRun(); return true; }
     if (d.apdone) { const c = AP.confirm; AP.confirm = null; AP.toast = c ? n0(c.done.length) + ' ' + t(c.done.length === 1 ? 'decision applied' : 'decisions applied') + (c.failed.length ? ' · ' + n0(c.failed.length) + ' ' + t('failed') : '') : ''; render(); setTimeout(() => { AP.toast = ''; if (!disposed) render(); }, 4000); return true; }
@@ -1744,6 +1749,7 @@
     host.innerHTML = '<div class="cc-app">' + toolbar() + chips() + tabs() + '<div class="cc-sheet" role="tabpanel" id="cc-panel" aria-labelledby="cc-tab-' + S.tab + '">' + notes + body + '<p class="cc-footnote">' + foot + '</p></div></div><div class="cc-layer">' + layer + '</div>';
         showNames();
     const dialog = host.querySelector('.ap-modal') || host.querySelector('.cc-drawer');
+    host.querySelectorAll('a[href]').forEach(a => { if (!/^(#|javascript:)/i.test(a.getAttribute('href'))) { a.target = '_blank'; a.rel = 'noopener'; } });   // every link in a new tab
     syncErpTop(); if (UI.pop) fitPop();
     if (dialog) {
       host.querySelector('.cc-app').inert = true;
@@ -1806,11 +1812,11 @@
     if (anClick(d)) return;
     if (d.sub) { S.sub = d.sub; S.page = 0; persist(); render(); if (S.tab === 'dmcc' && S.sub === 'performance') loadDMCC(); return; }
     if (d.page) { S.page = Math.max(0, S.page + Number(d.page)); if (S.tab === 'overview' && S.queueAll) loadAll(); else render(); return; }
-    if (d.up !== undefined) { const u = S.overview.upcoming[Number(d.up)]; if (u) u.list ? openList(u.list) : frappe.set_route('Form', u.doctype, u.name); return; }
-    if (d.upDept !== undefined) { const u = (S.dept[S.tab].upcoming || [])[Number(d.upDept)]; if (u) u.list ? openList(u.list) : frappe.set_route('Form', u.doctype, u.name); return; }
-    if (d.routeForm) { frappe.set_route('Form', S.drawer.doctype, S.drawer.name); return; }
+    if (d.up !== undefined) { const u = S.overview.upcoming[Number(d.up)]; if (u) u.list ? openList(u.list) : openForm(u.doctype, u.name); return; }
+    if (d.upDept !== undefined) { const u = (S.dept[S.tab].upcoming || [])[Number(d.upDept)]; if (u) u.list ? openList(u.list) : openForm(u.doctype, u.name); return; }
+    if (d.routeForm) { openForm(S.drawer.doctype, S.drawer.name); return; }
     if (d.routeList) { openList(S.drawer.list); return; }
-    if (d.related) { const p = d.related.split('|'); frappe.set_route('Form', p[0], p[1]); return; }
+    if (d.related) { const p = d.related.split('|'); openForm(p[0], p[1]); return; }
     switch (d.action) {
       case 'refresh': { const current = S.dept[S.tab]; S.dept = {}; if (current) S.dept[S.tab] = current; S.drill = {}; if (S.tab !== 'overview') S.overview = null; if (S.tab !== 'approvals') S.appr = null; if (S.tab !== 'insights') S.insights = null; if (S.tab !== 'fin') S.fin = null; S.finP = null; S.allRows = null; load(true); break; }
       case 'close': S.drawer = null; render(); break;
