@@ -329,6 +329,11 @@ def o_credit():
              min(100, num(x[1].outst) / 2000000.0 * 60 + 40), "Consider raising the limit so orders are not blocked.", "Credit Controller", "Customer", x[0].customer, num(x[1].outst), num(x[0].credit_limit), x[0].company)
 
 
+def money2(v):
+    c = int(round(num(v) * 100))
+    return str(int(c / 100)) + "." + str(c % 100 + 100)[1:]
+
+
 def o_old_stock():
     last = {}
     for r in sql("select item_code, max(posting_date) last from `tabStock Ledger Entry` where is_cancelled = 0 and actual_qty < 0 and posting_date >= %(f)s group by item_code", {"f": d(-400)}):
@@ -340,10 +345,23 @@ def o_old_stock():
         if (not l) or U.date_diff(T, l) > 180:
             r.since = U.date_diff(T, l) if l else None
             c.append(r)
-    for r in sorted(c, key=lambda x: -num(x.v))[:15]:
-        emit(r.item_code, "Opportunity", "slow_stock", "operations", (r.iname or r.item_code) + ": " + sar(r.v) + " in stock, " + ("no issue for " + str(r.since) + " days" if r.since else "no issue in over a year"),
-             str(round(num(r.q), 1)) + " " + (r.uom or "") + " on hand worth " + sar(r.v) + "; last stock issue " + (str(last.get(r.item_code)) if last.get(r.item_code) else "before " + d(-400)) + ".",
-             min(100, num(r.v) / 500000.0 * 100), "Offer to customers who buy this item group, or plan a clearance price.", "Sales & Inventory", "Item", r.item_code, num(r.v))
+    # The CEO assigns these to salespeople, so the card shows quantity and the SELLING price (default selling price list),
+    # never the stock value at cost. Cost value only ranks the items and sets the score.
+    top = sorted(c, key=lambda x: -num(x.v))[:15]
+    plist = frappe.db.get_single_value("Selling Settings", "selling_price_list") or ""
+    price = {}
+    if top and plist:
+        for p in sql("select item_code, price_list_rate, uom from `tabItem Price` where selling = 1 and price_list = %(l)s and item_code in %(i)s order by modified",
+                     {"l": plist, "i": [r.item_code for r in top]}):
+            price[p.item_code] = p
+    for r in top:
+        qty = num(r.q)
+        qtxt = (str(int(round(qty))) if abs(qty - round(qty)) < 0.05 else str(round(qty, 1))) + " " + (r.uom or "")
+        p = price.get(r.item_code)
+        ptxt = ("selling price SAR " + money2(p.price_list_rate) + " per " + (p.uom or r.uom or "unit") + " (" + plist + ")") if p else "no selling price in " + (plist or "the default price list")
+        emit(r.item_code, "Opportunity", "slow_stock", "operations", (r.iname or r.item_code) + ": " + qtxt + " in stock, " + ("no issue for " + str(r.since) + " days" if r.since else "no issue in over a year"),
+             qtxt + " on hand, " + ptxt + "; last stock issue " + (str(last.get(r.item_code)) if last.get(r.item_code) else "before " + d(-400)) + ".",
+             min(100, num(r.v) / 500000.0 * 100), "Offer to customers who buy this item group, or plan a clearance price.", "Sales & Inventory", "Item", r.item_code, qty)
 
 
 # ------------------------------------------------------------------ anomalies
