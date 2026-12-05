@@ -6,7 +6,7 @@ const SHOTS = process.env.NV_SHOTS || path.resolve(__dirname, '../../../.local/q
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const SRC = { html: fs.readFileSync(base + 'dashboard.html', 'utf8'), css: fs.readFileSync(base + 'dashboard.css', 'utf8'), js: fs.readFileSync(base + 'dashboard.js', 'utf8') };
 const W = (name, parent, extra) => Object.assign({ name, title: name, parent_page: parent || '', public: 1, is_hidden: 0 }, extra || {});
-const WS = [W('Air Tickets'), W('Leadership & Corporate'), W('CEO Command Centre v2', 'Leadership & Corporate'), W('CEO Navigator', 'Leadership & Corporate'), W('DMCC Dashboard', 'Leadership & Corporate'),
+const WS = [W('Air Tickets'), W('Leadership & Corporate'), W('CEO Command Centre', 'Leadership & Corporate'), W('CEO Navigator', 'Leadership & Corporate'), W('DMCC Dashboard', 'Leadership & Corporate'),
   W('Sales & CRM'), W('My Sales', 'Sales & CRM'), W('Lead Management', 'Sales & CRM'), W('Finance & Credit Control'), W('Treasury Dashboard', 'Finance & Credit Control'), W('SOA Manager', 'Finance & Credit Control'),
   W('Operations & Logistics'), W('Fleet Dashboard', 'Operations & Logistics'), W('Company DMG', 'CEO Navigator'), W('Lead Management BACKUP 2026-11-02'), W('Hidden One', '', { is_hidden: 1 }),
   W('Accounting'), W('Accounts', 'Accounting'), W('Stock')];
@@ -29,8 +29,8 @@ const SIG = { signals: [{ department: 'finance', status: 'Open' }, { department:
     await page.route('**/api/method/ceo_signals', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: SIG }) }));
     await page.route('http://nv.test/app/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html data-theme="' + (opts.dark ? 'dark' : 'light') + '"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:10px;background:#f3f4f6"><div id="t"></div></body></html>' }));
     await page.goto('http://nv.test/app/ceo-navigator');
-    await page.evaluate(({ html, css, ws }) => { localStorage.clear(); const sh = document.querySelector('#t').attachShadow({ mode: 'open' }); sh.innerHTML = '<style>' + css + '</style>' + html; window.root_element = sh;
-      window.frappe = { csrf_token: 't', boot: { allowed_workspaces: ws }, router: { slug: n => n.toLowerCase().replace(/ /g, '-') } }; }, { html: SRC.html, css: SRC.css, ws: WS });
+    await page.evaluate(({ html, css, ws, roles }) => { localStorage.clear(); const sh = document.querySelector('#t').attachShadow({ mode: 'open' }); sh.innerHTML = '<style>' + css + '</style>' + html; window.root_element = sh;
+      window.frappe = { csrf_token: 't', user_roles: roles, boot: { allowed_workspaces: ws }, router: { slug: n => n.toLowerCase().replace(/ /g, '-') } }; }, { html: SRC.html, css: SRC.css, ws: opts.ws || WS, roles: opts.roles || [] });
     await page.addScriptTag({ content: SRC.js }); await page.waitForTimeout(400);
     const $ = s => page.locator('#t').locator(s);
     return { ctx, page, errors, $, noOverflow: () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1) };
@@ -43,8 +43,20 @@ const SIG = { signals: [{ department: 'finance', status: 'Open' }, { department:
   assert.deepEqual(await a.$('.nv-dept > header').allInnerTexts().then(x => x.map(s => s.split('\n')[0]).filter(Boolean)), ['Leadership & Corporate', 'Sales & CRM', 'Finance & Credit Control', 'Operations & Logistics']);
   tx = await a.$('.nv-depts').last().innerText(); assert.doesNotMatch(await a.$('#ceo-navigator').innerText(), /BACKUP|Hidden One|Company DMG\n/); ok('departments in CEO order; backups, hidden and company workspaces left out');
   assert.match(await a.$('.nv-dept').filter({ hasText: 'Finance & Credit Control' }).innerText(), /2 signals/); assert.match(await a.$('.nv-dept').filter({ hasText: 'Operations' }).innerText(), /1 signal\n/); assert.doesNotMatch(await a.$('.nv-dept').filter({ hasText: 'Sales & CRM' }).innerText(), /signals/); ok('open signal badges per department (dismissed ignored)');
-  assert.ok((await a.$('.nv-q').allInnerTexts()).join('|').includes('Signals')); assert.equal(await a.$('.nv-q').filter({ hasText: 'Signals' }).getAttribute('href'), '/app/ceo-command-centre-v2?tab=signals'); ok('quick links deep-link into the Command Centre tabs');
+  assert.ok((await a.$('.nv-q').allInnerTexts()).join('|').includes('Signals')); assert.equal(await a.$('.nv-q').filter({ hasText: 'Signals' }).getAttribute('href'), '/app/ceo-command-centre?tab=signals'); ok('quick links deep-link into the Command Centre tabs');
   assert.equal(await a.$('.nv-q').filter({ hasText: 'Air Tickets' }).getAttribute('href'), '/app/air-tickets'); ok('quick link to Air Tickets');
+  {
+    /* info@'s sidebar hides the department folders and Air Tickets (blocked module): departments still list their dashboards, Air Tickets stays a quick link for the CEO role */
+    const hidden = ['Air Tickets', 'Sales & CRM', 'Finance & Credit Control', 'Operations & Logistics'];
+    const ceo = await open({ width: 1440, height: 1000 }, { ws: WS.filter(w => !hidden.includes(w.name)), roles: ['CEO'] });
+    assert.equal(await ceo.$('.nv-q').filter({ hasText: 'Air Tickets' }).getAttribute('href'), '/app/air-tickets');
+    assert.deepEqual(await ceo.$('.nv-dept > header').allInnerTexts().then(x => x.map(s => s.split('\n')[0]).filter(Boolean)), ['Leadership & Corporate', 'Sales & CRM', 'Finance & Credit Control', 'Operations & Logistics']);
+    assert.equal(await ceo.$('.nv-item a[href="/app/treasury-dashboard"]').count(), 1); assert.deepEqual(ceo.errors, []); await ceo.ctx.close();
+    const other = await open({ width: 1440, height: 1000 }, { ws: WS.filter(w => w.name !== 'Air Tickets'), roles: ['System Manager'] });
+    assert.equal(await other.$('.nv-q').filter({ hasText: 'Air Tickets' }).count(), 0); await other.ctx.close();
+    ok('CEO with the folders hidden: departments and their dashboards still listed; Air Tickets quick link kept for the CEO role only');
+  }
+
   assert.match(await a.$('.nv-more summary').innerText(), /Other ERP areas \(3\)/); ok('older ERP areas collapsed (Accounting, Stock, Air Tickets)');
   await a.$('[data-fav="Treasury Dashboard"]').click(); assert.match(await a.$('.nv-dept').first().innerText(), /Favourites[\s\S]*Treasury Dashboard/); ok('favourite pinned to the top');
   assert.equal(await a.page.evaluate(() => { const q = root_element.querySelector('.nv-quick'), r = root_element.querySelector('#ceo-navigator'); return Math.abs(q.getBoundingClientRect().width - (r.getBoundingClientRect().width - 24)) < 2; }), true); ok('quick links span the full dashboard width');

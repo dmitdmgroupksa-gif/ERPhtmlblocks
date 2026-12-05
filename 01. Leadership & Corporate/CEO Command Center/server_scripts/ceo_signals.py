@@ -1,4 +1,4 @@
-# Server Script · type API · method: ceo_signals        (CEO Command Centre v2 · "Signals" tab)
+# Server Script · type API · method: ceo_signals        (CEO Command Centre · "Signals" tab)
 # Rule-based (no AI) risks, opportunities, anomalies, recommendations and financial comments (General Ledger, per company). Every signal stores the rule and the actual
 # numbers behind it in "explanation", so the CEO can see why it fired.
 #   action=list        signals to show (Open / Seen, plus Actioned / Dismissed in the last 30 days); recalculates first
@@ -6,6 +6,15 @@
 #   action=refresh     recalculate now
 #   action=set_status  name, status (Open / Seen / Actioned / Dismissed), note
 #   action=preview     run the rules and return what they produce, without storing anything (for tuning thresholds)
+#   action=auto_rules  the Auto-assign page: every signal type (RULES), who it goes to, open signals now, active employees
+#   action=set_auto    rules (comma list), users (JSON list; empty = stop): saved in DocType "CEO Signal Auto Assign" and
+#                      applied at once to the open signals of those types (CEO / System Manager / info@ only)
+#   action=mine        any signed-in user: the open signals assigned to them (open ToDo on the CEO Signal), for the My Sales block
+#   action=done        any signed-in user: name, note (required) - the assignee marks the signal Actioned and says how; their
+#                      ToDo is closed, the others' ToDos are cancelled, and whoever assigned it gets an ERP notification
+# Auto-assign: after each run, every Open / Seen signal whose rule has an Auto Assign row goes to those users through
+# frappe.desk.form.assign_to.add (ERP ToDo, share, bell notification) unless they already have an open ToDo on it. Signals that
+# are no longer detected (Resolved) get their open ToDos cancelled. A signal that comes back is assigned again.
 # Every 15 minutes: Server Script "ceo_signals_scheduled" (Scheduler Event, Cron */15 * * * *) is this same file with SCHEDULED = True. It runs as the
 # scheduler, skips the access check and only recalculates. Deploy both from this file.
 # Storage: DocType "CEO Signal" (one row per signal_key = rule + subject). A signal not produced by a run is marked
@@ -22,14 +31,78 @@ CFG = {
     "stale_hours": 12,
     "yearly_target": 250000000,
 }
+# Signal types for the Auto-assign page: rule -> [label, kind, department]. Keep in step with the emit() calls below.
+RULES = {
+    "target_pace": ["Company sales behind the monthly target", "Risk", "sales"],
+    "location_pace": ["Location behind its monthly target", "Risk", "sales"],
+    "salesperson_slump": ["Salesperson's sales down on their normal", "Risk", "sales"],
+    "customer_payment_risk": ["Customer overdue (payment risk)", "Risk", "finance"],
+    "cash_outlook": ["Cash outlook for 13 weeks", "Risk", "finance"],
+    "supplier_delay": ["Supplier late on ordered goods", "Risk", "procurement"],
+    "stockout": ["Item about to run out of stock", "Risk", "operations"],
+    "hr_documents": ["Employee documents expiring", "Risk", "people"],
+    "vacation_overdue": ["Employee late back from vacation", "Risk", "people"],
+    "reentry_before_return": ["Re-entry visa expires before return", "Risk", "people"],
+    "attrition_up": ["More employees leaving than usual", "Risk", "people"],
+    "attrition_department": ["Department losing people", "Risk", "people"],
+    "wo_late": ["Work orders past their planned finish", "Risk", "production"],
+    "wo_late_customer": ["Customer order waiting on a late work order", "Risk", "production"],
+    "production_output_down": ["Production output down", "Risk", "production"],
+    "late_delivery": ["Customer delivery late", "Risk", "logistics"],
+    "vehicle_documents": ["Vehicle documents expiring", "Risk", "logistics"],
+    "repeat_accidents": ["Driver with repeat accidents", "Risk", "logistics"],
+    "dormant_customer": ["Customer with no recent order", "Opportunity", "sales"],
+    "quote_to_chase": ["Quotation about to expire", "Opportunity", "sales"],
+    "cross_sell": ["Cross-sell to a customer", "Opportunity", "sales"],
+    "credit_increase": ["Good payer near its credit limit", "Opportunity", "finance"],
+    "slow_stock": ["Slow-moving stock to sell", "Opportunity", "operations"],
+    "daily_sales": ["Daily sales outside the normal range", "Anomaly", "sales"],
+    "price_leak": ["Invoice below cost or the usual price", "Anomaly", "sales"],
+    "credit_note_spike": ["Credit notes above normal", "Anomaly", "sales"],
+    "daily_receipts": ["Daily collections outside the normal range", "Anomaly", "finance"],
+    "duplicate_bill": ["Supplier bill entered twice", "Anomaly", "finance"],
+    "manual_journal": ["Large manual journal", "Anomaly", "finance"],
+    "expense_spike": ["Employee expense claims spike", "Anomaly", "people"],
+    "payroll_total": ["Payroll total off the usual month", "Anomaly", "people"],
+    "payroll_jump": ["Employees paid well above their usual", "Anomaly", "people"],
+    "production_cost_jump": ["Unit production cost jump", "Anomaly", "production"],
+    "delivery_volume": ["Weekly deliveries outside normal", "Anomaly", "logistics"],
+    "collection_calls": ["Weekly collection call list", "Recommendation", "finance"],
+    "credit_hold": ["Customer to put on credit hold", "Recommendation", "finance"],
+    "expense_growth": ["Expense account growing on last year", "Recommendation", "finance"],
+    "quote_followup": ["Quotations lapsing without an order", "Recommendation", "sales"],
+    "supplier_price_gap": ["Paid above the best supplier price", "Recommendation", "procurement"],
+    "reorder_list": ["Reorder list of fast movers", "Recommendation", "operations"],
+    "todo_backlog": ["ToDo backlog for a user", "Recommendation", "it"],
+    "hr_decisions": ["Probation / contract decisions due", "Recommendation", "people"],
+    "leave_unapproved": ["Leave started but never approved", "Recommendation", "people"],
+    "ticket_refunds": ["Air-ticket refunds not received", "Recommendation", "people"],
+    "wo_stale": ["Work orders open long after their finish", "Recommendation", "production"],
+    "wo_no_material": ["Work orders waiting for material", "Recommendation", "production"],
+    "unbilled_deliveries": ["Delivered but not invoiced", "Recommendation", "logistics"],
+    "insurance_claims": ["Insurance claims still pending", "Recommendation", "logistics"],
+    "underused_vehicles": ["Goods vehicles almost unused", "Recommendation", "logistics"],
+    "fin_margin_drop": ["Gross margin fell", "Financial Comment", "finance"],
+    "fin_net_loss": ["Net loss in the month", "Financial Comment", "finance"],
+    "fin_net_margin_ytd": ["Net margin this year vs last", "Financial Comment", "finance"],
+    "fin_cogs_vs_revenue": ["Cost of sales growing faster than revenue", "Financial Comment", "finance"],
+    "fin_expense_jump": ["Monthly expenses jump", "Financial Comment", "finance"],
+    "fin_revenue_ytd": ["Revenue this year vs last", "Financial Comment", "finance"],
+    "fin_cash_drop": ["Cash & bank down", "Financial Comment", "finance"],
+    "fin_dso_up": ["Customers taking longer to pay", "Financial Comment", "finance"],
+    "fin_inventory_build": ["Inventory building up", "Financial Comment", "finance"],
+    "fin_leverage": ["Liabilities high against equity", "Financial Comment", "finance"],
+}
+AUTO_DT = "CEO Signal Auto Assign"
 U = frappe.utils
 user = frappe.session.user
 roles = [r.role for r in frappe.get_all("Has Role", filters={"parent": user, "parenttype": "User"}, fields=["role"])]
-if not SCHEDULED and (user == "Guest" or user not in CFG["users"] and len([r for r in roles if r in CFG["roles"]]) == 0):
-    frappe.throw("CEO signals are restricted to the CEO's team.", title="Not Permitted")
 fd = frappe.form_dict or {}
 action = "scheduled" if SCHEDULED else (fd.get("action") or "list")
-if action not in ["list", "refresh", "set_status", "preview", "scheduled"]:
+# "mine" and "done" are for whoever a signal was assigned to (salespeople, BDMs ...): they only ever see or change their own.
+if not SCHEDULED and (user == "Guest" or action not in ["mine", "done"] and user not in CFG["users"] and len([r for r in roles if r in CFG["roles"]]) == 0):
+    frappe.throw("CEO signals are restricted to the CEO's team.", title="Not Permitted")
+if action not in ["list", "refresh", "set_status", "preview", "scheduled", "auto_rules", "set_auto", "mine", "done"]:
     frappe.throw("Unsupported action.")
 
 now = U.now_datetime()
@@ -1186,13 +1259,19 @@ def run_all():
             vals["status"] = "Open"
             vals["first_seen"] = now
             frappe.get_doc(vals).insert(ignore_permissions=True)
-    resolved = 0
+    resolved = []
     for k in existing:
         r = existing[k]
         if k != "system::run" and k not in seen and r.status in ["Open", "Seen"]:
             frappe.db.set_value("CEO Signal", r.name, {"status": "Resolved", "status_on": now}, update_modified=False)
-            resolved = resolved + 1
-    info = {"title": "Signals run", "kind": "System", "rule": "system::run", "department": "", "explanation": json.dumps({"errors": ERRS, "emitted": len(seen), "resolved": resolved, "reopened": reopened}),
+            resolved.append(r.name)
+    # no longer detected: nothing left for the assignees to do
+    try:
+        close_todos(resolved, "Cancelled", None)
+    except Exception as e:
+        ERRS["auto_assign"] = ("closing ToDos: " + str(e))[:300]
+    auto = auto_assign(None)
+    info = {"title": "Signals run", "kind": "System", "rule": "system::run", "department": "", "explanation": json.dumps({"errors": ERRS, "emitted": len(seen), "resolved": len(resolved), "reopened": reopened, "auto_assigned": auto}),
             "score": 0, "last_seen": now, "status": "Resolved"}
     if existing.get("system::run"):
         frappe.db.set_value("CEO Signal", existing["system::run"].name, info, update_modified=False)
@@ -1201,6 +1280,136 @@ def run_all():
         info["signal_key"] = "system::run"
         info["first_seen"] = now
         frappe.get_doc(info).insert(ignore_permissions=True)
+
+
+# ------------------------------------------------------------------ auto-assign and the assignee's "Actioned"
+def html_esc(s):
+    return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def users_of(raw):
+    try:
+        v = json.loads(raw or "[]")
+    except Exception:
+        v = []
+    return [u for u in v if u] if isinstance(v, list) else []
+
+
+def can_edit_auto():
+    return user in CFG["users"] or len([r for r in roles if r in ["CEO", "System Manager"]]) > 0
+
+
+def is_bdm(designation):
+    x = (designation or "").lower()
+    return "business development" in x or x.startswith("bdm")
+
+
+# active employees with an enabled ERP user: who signals can be assigned to
+def people_list():
+    out = []
+    for e in sql("""select e.employee_name, e.user_id, e.designation, e.department from `tabEmployee` e join `tabUser` u on u.name = e.user_id
+            where e.status = 'Active' and u.enabled = 1 order by e.employee_name"""):
+        out.append({"user": e.user_id, "name": (e.employee_name or e.user_id).strip(), "designation": e.designation or "", "department": e.department or "",
+                    "bdm": 1 if is_bdm(e.designation) else 0})
+    return out
+
+
+def full_names(us):
+    m = {}
+    if us:
+        for r in sql("select name, full_name from `tabUser` where name in %(u)s", {"u": us}):
+            m[r.name] = r.full_name or r.name
+    return m
+
+
+# rule -> users, for the enabled Auto Assign rows (only: limit to these rules)
+def auto_cfg(only):
+    out = {}
+    for r in frappe.get_all(AUTO_DT, fields=["signal_rule", "assign_to", "enabled"], limit_page_length=0):
+        us = users_of(r.assign_to)
+        if r.enabled and us and r.signal_rule in RULES and (not only or r.signal_rule in only):
+            out[r.signal_rule] = us
+    return out
+
+
+# Open ToDos on these signals: the assignee's own one becomes "Closed" (keep = that user), everyone else's gets `status`.
+def close_todos(names, status, keep):
+    if not names:
+        return
+    for t in sql("""select name, allocated_to from `tabToDo` where reference_type = 'CEO Signal' and status = 'Open' and reference_name in %(n)s""", {"n": names}):
+        d = frappe.get_doc("ToDo", t.name)
+        d.status = "Closed" if keep and t.allocated_to == keep else status
+        d.save(ignore_permissions=True)
+
+
+def assign_one(s, u, who):
+    desc = ("Assigned automatically (CEO auto-assign) · " + html_esc(s.kind) + ": " + html_esc(s.title) + "<br>Why: " + html_esc(s.explanation)
+            + ("<br>Suggested action: " + html_esc(s.action_hint) if s.action_hint else "") + "<br>Open My Sales to mark it Actioned and write what you did.")
+    if frappe.call:
+        # the ERP's own Assign: ToDo, share with the assignee, bell notification (same call as the Assign button)
+        frappe.call("frappe.desk.form.assign_to.add", doctype="CEO Signal", name=s.name, assign_to=json.dumps([u]), description=desc, priority="High")
+    else:
+        frappe.get_doc({"doctype": "ToDo", "allocated_to": u, "reference_type": "CEO Signal", "reference_name": s.name, "description": desc,
+                        "priority": "High", "status": "Open", "date": T}).insert(ignore_permissions=True)
+        if not frappe.db.exists("DocShare", {"user": u, "share_doctype": "CEO Signal", "share_name": s.name}):
+            sh = frappe.get_doc({"doctype": "DocShare", "user": u, "share_doctype": "CEO Signal", "share_name": s.name, "read": 1})
+            sh.flags.ignore_share_permission = True
+            sh.insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "Notification Log", "for_user": u, "type": "Assignment", "document_type": "CEO Signal", "document_name": s.name,
+                        "subject": "CEO signal assigned to you: " + html_esc(s.title), "email_content": desc}).insert(ignore_permissions=True)
+    # from the scheduler the ToDo says "assigned by Administrator": show the CEO instead, who also gets the "Actioned" notice
+    for t in frappe.get_all("ToDo", filters={"reference_type": "CEO Signal", "reference_name": s.name, "allocated_to": u, "status": "Open", "assigned_by": ["in", ["Administrator", ""]]}, fields=["name"]):
+        frappe.db.set_value("ToDo", t.name, "assigned_by", CFG["users"][0], update_modified=False)
+    frappe.get_doc({"doctype": "Comment", "comment_type": "Comment", "reference_doctype": "CEO Signal", "reference_name": s.name,
+                    "content": html_esc("Assigned to " + who + " (" + u + ") automatically"), "comment_email": CFG["users"][0], "comment_by": "Auto-assign"}).insert(ignore_permissions=True)
+
+
+# Assign every Open / Seen signal of the configured types to its users, unless they already have an open ToDo on it.
+def auto_assign(only):
+    try:
+        cfg = auto_cfg(only)
+    except Exception as e:
+        ERRS["auto_assign"] = str(e)[:300]
+        return 0
+    if not cfg:
+        return 0
+    sigs = sql("""select name, rule, title, kind, explanation, action_hint from `tabCEO Signal` where status in ('Open', 'Seen') and rule in %(r)s""", {"r": list(cfg.keys())})
+    have = {}
+    if sigs:
+        for t in sql("""select reference_name, allocated_to from `tabToDo` where reference_type = 'CEO Signal' and status = 'Open' and reference_name in %(n)s""", {"n": [s.name for s in sigs]}):
+            have[t.reference_name + "|" + t.allocated_to] = 1
+    allu = []
+    for k in cfg:
+        allu = allu + cfg[k]
+    names = full_names(list(set(allu)))
+    n = 0
+    for s in sigs:
+        for u in cfg[s.rule]:
+            if have.get(s.name + "|" + u):
+                continue
+            try:
+                assign_one(s, u, names.get(u) or u)
+                have[s.name + "|" + u] = 1
+                n = n + 1
+            except Exception as e:
+                ERRS["auto_assign"] = (u + ": " + str(e))[:300]
+    return n
+
+
+def auto_payload():
+    rows = {}
+    for r in frappe.get_all(AUTO_DT, fields=["signal_rule", "assign_to", "enabled", "modified", "modified_by"], limit_page_length=0):
+        rows[r.signal_rule] = r
+    counts = {}
+    for r in sql("select rule, count(*) as n from `tabCEO Signal` where status in ('Open', 'Seen') group by rule"):
+        counts[r.rule] = r.n
+    types = []
+    for k in RULES:
+        x = RULES[k]
+        c = rows.get(k)
+        types.append({"rule": k, "label": x[0], "kind": x[1], "department": x[2], "open": counts.get(k) or 0, "users": users_of(c.assign_to) if c and c.enabled else [],
+                      "changed": str(c.modified)[:16] if c else "", "changed_by": c.modified_by if c else ""})
+    return {"types": types, "people": people_list(), "can_edit": 1 if can_edit_auto() else 0}
 
 
 def last_run():
@@ -1215,7 +1424,8 @@ def unescape(s):
 
 
 # Who each signal was sent to: the block writes one Comment per employee, "Assigned to <name> (<user>) in Durar Messenger[: <note>]"
-# or "Justification requested from <name> (<user>) in Durar Messenger[: <note>]", on the CEO Signal after the message is delivered.
+# or "Justification requested from <name> (<user>) in Durar Messenger[: <note>]", on the CEO Signal after the message is delivered;
+# auto-assign writes "Assigned to <name> (<user>) automatically".
 # Oldest first, so the last one is the latest.
 def attach_assignments(rows):
     names = [r.name for r in rows]
@@ -1234,13 +1444,17 @@ def attach_assignments(rows):
             lead = "Justification requested from "
             at = text.find(lead)
         end = text.find(" in Durar Messenger")
+        tail = 19
+        if end < 0:
+            end = text.find(" automatically")
+            tail = 14
         if at < 0 or end < 0:
             continue
         who = text[at + len(lead):end]
         cut = who.rfind(" (")
         to_user = who[cut + 2:-1] if cut > 0 and who.endswith(")") else ""
-        rest = text[end + 19:]
-        item = {"type": kind, "to": who[:cut] if cut > 0 else who, "user": to_user, "on": str(c.creation)[:16], "by": c.owner,
+        rest = text[end + tail:]
+        item = {"type": kind, "to": who[:cut] if cut > 0 else who, "user": to_user, "on": str(c.creation)[:16], "by": c.owner, "auto": 1 if tail == 14 else 0,
                 "note": rest[2:].strip()[:500] if rest.startswith(": ") else ""}
         if c.reference_name not in by:
             by[c.reference_name] = []
@@ -1268,6 +1482,98 @@ elif action == "set_status":
     if not frappe.db.exists("CEO Signal", name):
         frappe.throw("Signal not found.")
     frappe.db.set_value("CEO Signal", name, {"status": st, "status_by": user, "status_on": now, "status_note": (fd.get("note") or "")[:500]})
+    # handled by the CEO: the assignees' open ToDos are closed (Actioned) or cancelled (Dismissed)
+    if st in ["Actioned", "Dismissed"]:
+        close_todos([name], "Closed" if st == "Actioned" else "Cancelled", None)
+    frappe.response["message"] = {"name": name, "status": st}
+elif action == "auto_rules":
+    frappe.response["message"] = auto_payload()
+elif action == "set_auto":
+    if not can_edit_auto():
+        frappe.throw("Only the CEO or a System Manager can change auto-assignment.", title="Not Permitted")
+    rules = [r.strip() for r in (fd.get("rules") or "").split(",") if r.strip()]
+    if not rules or len([r for r in rules if r not in RULES]):
+        frappe.throw("Unknown signal type.")
+    try:
+        picked = json.loads(fd.get("users") or "[]")
+    except Exception:
+        picked = None
+    if not isinstance(picked, list):
+        frappe.throw("Invalid list of employees.")
+    valid = {}
+    for p in people_list():
+        valid[p["user"]] = 1
+    us = []
+    for u in picked:
+        if not valid.get(u):
+            frappe.throw("Not an active employee with an ERP user: " + str(u))
+        if u not in us:
+            us.append(u)
+    for r in rules:
+        vals = {"assign_to": json.dumps(us), "enabled": 1 if us else 0, "label": RULES[r][0], "kind": RULES[r][1], "department": RULES[r][2]}
+        ex = frappe.db.get_value(AUTO_DT, {"signal_rule": r}, "name")
+        if ex:
+            frappe.db.set_value(AUTO_DT, ex, vals)
+        else:
+            vals["doctype"] = AUTO_DT
+            vals["signal_rule"] = r
+            frappe.get_doc(vals).insert(ignore_permissions=True)
+    n = auto_assign(rules) if us else 0
+    out = auto_payload()
+    out["assigned"] = n
+    out["errors"] = ERRS
+    frappe.response["message"] = out
+elif action == "mine":
+    rows = sql("""select s.name, s.title, s.kind, s.rule, s.department, s.status, s.score, s.explanation, s.action_hint, s.subject_doctype, s.subject_name,
+        s.first_seen, t.description, t.assigned_by, t.creation as assigned_on, ifnull(u.full_name, t.assigned_by) as assigned_by_name
+        from `tabToDo` t join `tabCEO Signal` s on s.name = t.reference_name left join `tabUser` u on u.name = t.assigned_by
+        where t.reference_type = 'CEO Signal' and t.allocated_to = %(u)s and t.status = 'Open' and s.status in ('Open', 'Seen')
+        order by t.creation desc limit 200""", {"u": user})
+    out = []
+    got = {}
+    for r in rows:
+        if not got.get(r.name):
+            got[r.name] = 1
+            out.append(r)
+    attach_assignments(out)
+    for r in out:
+        own = [a for a in r.assignments if a["user"] == user]
+        r["note"] = own[-1]["note"] if own else ""
+        r["auto"] = own[-1]["auto"] if own else 0
+        r["description"] = unescape(U.strip_html((r.description or "").replace("<br>", "\n")))[:1500]
+        r["assignments"] = []
+    cnt = sql("select count(*) as n from `tabCEO Signal` where status = 'Actioned' and status_by = %(u)s and status_on >= %(c)s", {"u": user, "c": U.add_days(now, -30)})
+    frappe.response["message"] = {"signals": out, "done_30d": cnt[0].n if cnt else 0, "asof": T}
+elif action == "done":
+    name = fd.get("name") or ""
+    note = (fd.get("note") or "").strip()
+    if len(note) < 10:
+        frappe.throw("Write what you did (at least 10 characters).")
+    s = frappe.db.get_value("CEO Signal", name, ["name", "title", "status"], as_dict=True)
+    if not s:
+        frappe.throw("Signal not found.")
+    todos = frappe.get_all("ToDo", filters={"reference_type": "CEO Signal", "reference_name": name, "status": "Open"}, fields=["name", "allocated_to", "assigned_by"])
+    if not len([t for t in todos if t.allocated_to == user]) and not can_edit_auto():
+        frappe.throw("This signal is not assigned to you.", title="Not Permitted")
+    who = full_names([user]).get(user) or user
+    st = s.status
+    if st in ["Open", "Seen"]:
+        st = "Actioned"
+        frappe.db.set_value("CEO Signal", name, {"status": st, "status_by": user, "status_on": now, "status_note": note[:1000]})
+    close_todos([name], "Cancelled", user)
+    frappe.get_doc({"doctype": "Comment", "comment_type": "Comment", "reference_doctype": "CEO Signal", "reference_name": name,
+                    "content": html_esc("Actioned by " + who + " (" + user + "): " + note[:1500]), "comment_email": user, "comment_by": who}).insert(ignore_permissions=True)
+    # tell whoever assigned it (and the CEO's account) what was done
+    tell = []
+    for x in [t.assigned_by for t in todos] + CFG["users"]:
+        if x and x not in tell and x not in [user, "Administrator", "Guest"]:
+            tell.append(x)
+    for x in tell:
+        try:
+            frappe.get_doc({"doctype": "Notification Log", "for_user": x, "from_user": user, "type": "Alert", "document_type": "CEO Signal", "document_name": name,
+                            "subject": html_esc(who + " actioned: " + s.title), "email_content": html_esc(note[:1500])}).insert(ignore_permissions=True)
+        except Exception:
+            pass
     frappe.response["message"] = {"name": name, "status": st}
 else:
     lr = last_run()
@@ -1277,7 +1583,8 @@ else:
         ran = 1
         lr = last_run()
     rows = sql("""select name, title, kind, rule, department, company, status, score, explanation, action_hint, owner_hint, subject_doctype, subject_name,
-        value, baseline, first_seen, last_seen, status_by, status_on, status_note from `tabCEO Signal`
+        value, baseline, first_seen, last_seen, status_by, status_on, status_note,
+        ifnull((select full_name from `tabUser` where name = status_by), status_by) as status_by_name from `tabCEO Signal`
         where kind != 'System' and status in ('Open', 'Seen', 'Actioned', 'Dismissed') order by score desc limit 500""")
     cutoff = U.add_days(now, -30)
     rows = [r for r in rows if r.status in ["Open", "Seen"] or (r.status_on and r.status_on >= cutoff)]

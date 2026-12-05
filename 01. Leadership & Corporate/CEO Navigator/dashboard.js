@@ -26,7 +26,9 @@
   /* department workspaces (parents) in the order the CEO reads them; sig = department key used by CEO signals */
   const DEPTS = [['Leadership & Corporate', ''], ['Sales & CRM', 'sales'], ['Finance & Credit Control', 'finance'], ['Procurement & Supply Chain', 'procurement'],
     ['Operations & Logistics', 'operations'], ['HR & Administration', 'people'], ['Technical & Projects', 'projects'], ['Legal & Documentation', 'legal'], ['IT & Digital System', 'it']];
-  const QUICK = [['CEO Command Centre v2', 'Command Centre'], ['CEO Command Centre v2', 'Signals', '?tab=signals'], ['CEO Command Centre v2', 'Approvals', '?tab=approvals'], ['DMCC Dashboard', 'DMCC system'], ['CEO Agent', 'CEO Agent'], ['Air Tickets', 'Air Tickets']];
+  const QUICK = [['CEO Command Centre', 'Command Centre'], ['CEO Command Centre', 'Signals', '?tab=signals'], ['CEO Command Centre', 'Approvals', '?tab=approvals'], ['DMCC Dashboard', 'DMCC system'], ['CEO Agent', 'CEO Agent'], ['Air Tickets', 'Air Tickets', '', ['CEO']]];
+  /* 4th item: roles that see the link even when the workspace is not in their sidebar. The CEO's sidebar (info@) hides the department
+     folders and Air Tickets (those workspaces have module "ERPNext Support", blocked for that user only); a blocked module only leaves the sidebar, the page still opens. */
   const SKIP = /backup|\btest\b|^company /i;
   const S = { q: '', cards: null, cardsErr: '', sig: null, fav: [], recent: [] };
   try { S.fav = JSON.parse(localStorage.getItem('nv-fav') || '[]'); S.recent = JSON.parse(localStorage.getItem('nv-recent') || '[]'); } catch (e) { /* optional */ }
@@ -80,7 +82,8 @@
       + '<input type="search" data-q placeholder="Search dashboards" value="' + esc(S.q) + '"></label></div>';
     h += companies();
     if (!S.q.trim()) {
-      const quick = QUICK.filter(q => allowed.has(q[0]));
+      const myRoles = (window.frappe && frappe.user_roles) || [];
+      const quick = QUICK.filter(q => allowed.has(q[0]) || (q[3] || []).some(r => myRoles.includes(r)));
       if (quick.length) h += '<h3 class="nv-h">Quick links</h3><div class="nv-quick">' + quick.map(q => '<a class="nv-q" href="' + esc(href(q[0])) + (q[2] || '') + '" data-go="' + esc(q[0]) + '">' + esc(q[1]) + '</a>').join('') + '</div>';
       const fav = S.fav.filter(n => allowed.has(n)), rec = S.recent.filter(n => allowed.has(n) && !fav.includes(n)).slice(0, 6);
       if (fav.length || rec.length) h += '<div class="nv-depts" style="margin-top:12px">' + (fav.length ? '<section class="nv-dept"><header><b>★ Favourites</b></header><ul class="nv-items">' + fav.map(item).join('') + '</ul></section>' : '')

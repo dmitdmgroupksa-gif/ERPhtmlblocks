@@ -1,4 +1,4 @@
-# Server Script · type API · method: ceo_finance        (CEO Command Centre v2 · "Finance" tab)
+# Server Script · type API · method: ceo_finance        (CEO Command Centre · "Finance" tab)
 # Finance dashboard from the General Ledger: a reporting month against a comparison month, or (period=range) any reporting
 # date range against a comparison range (years, quarters, last 6 months, custom: worked out by the block). Read-only.
 # Filters: company (toolbar; all companies when empty, every company is SAR, intercompany not eliminated), cost centre

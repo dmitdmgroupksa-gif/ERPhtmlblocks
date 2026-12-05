@@ -1,4 +1,4 @@
-# Server Script · type API · method: ceo_report_sparks        (CEO Command Centre v2 · "Reports" tab mini charts)
+# Server Script · type API · method: ceo_report_sparks        (CEO Command Centre · "Reports" tab mini charts)
 # Read-only. One small series per report card, read from the same DocTypes the report uses, so the Reports tab can show a
 # preview without running 26 reports. Access: CFG["roles"] only (company-wide figures).
 #

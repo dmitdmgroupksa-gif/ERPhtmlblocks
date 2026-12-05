@@ -726,6 +726,8 @@
     const d = S.signals; if (!d) return '';
     const all = d.signals || [], open = all.filter(sigOpen), cnt = k => open.filter(s => s.kind === k).length, rg = g => open.filter(s => s.kind === 'Recommendation' && SIG_GROUP[s.rule] === g).length, fg = g => open.filter(s => s.kind === 'Financial Comment' && SIG_GROUP[s.rule] === g).length;
     const SG = S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 });
+    const sw = canAuto() ? '<div class="cc-seg aa-switch" role="tablist" aria-label="' + esc(t('Signals')) + '">' + [['list', 'Signals', open.length], ['auto', 'Auto-assign', AA.data ? AA.data.types.filter(x => x.users.length).length : null]].map(([k, l, c]) => '<button type="button" role="tab" data-sig-view="' + k + '" data-fk="sigview:' + k + '" aria-selected="' + ((SG.view || 'list') === k) + '">' + t(l) + (c != null ? ' <b>' + n0(c) + '</b>' : '') + '</button>').join('') + '</div>' : '';
+    if (sw && SG.view === 'auto') return sw + aaPage();
     const pill3 = (icon, title, rows, foot) => '<section class="cc-pillar"><span class="cc-pillar-i">' + SIG_SVG[icon] + '</span><h3>' + esc(t(title)) + '</h3><div class="cc-pillar-l">' + rows.join('') + '</div>' + (foot || '') + '</section>';
     const prow = (label, n, attrs) => '<button type="button" class="cc-pillar-r" ' + attrs + '><span>' + esc(t(label)) + '</span>' + (n == null ? icon('open') : '<b>' + n0(n) + '</b>') + '</button>';
     let h = '<div class="cc-pillars">'
@@ -744,7 +746,7 @@
     const errs = Object.keys(d.errors || {});
     const foot = '<p class="cc-basis">' + esc(t('Rule-based, no AI: each signal shows the rule and the numbers behind it. Calculated at')) + ' ' + esc(String(d.last_run || '').slice(0, 16)) + ' · ' + esc(t('recalculated every 15 minutes'))
       + ' <button type="button" class="cc-link" data-sig-refresh="1"' + (S.sigBusy ? ' disabled' : '') + '>' + t(S.sigBusy ? 'Recalculating…' : 'Recalculate now') + '</button>' + (errs.length ? ' · <span class="cc-neg">' + n0(errs.length) + ' ' + t('rules could not run') + ': ' + esc(errs.join(', ')) + '</span>' : '') + '</p>';
-    return h + panel(t('Signals'), bar + list, n0(pool.length)) + foot;
+    return sw + h + panel(t('Signals'), bar + list, n0(pool.length)) + foot;
   }
   function sigCard(s) {
     const k = (s.kind || '').toLowerCase().replace(/\s+/g, '-'), subj = s.subject_doctype && s.subject_name ? '<a class="cc-link" href="' + esc(anSlug(s.subject_doctype) + '/' + encodeURIComponent(s.subject_name)) + '">' + esc(t('Open') + ' ' + s.subject_doctype) + icon('open') + '</a>' : '';
@@ -755,14 +757,19 @@
       + '<span class="muted">' + esc(t(SIG_DEPT[s.department] || s.department || '')) + '</span>' + (s.status !== 'Open' ? pill(s.status, s.status === 'Actioned' ? 'good' : 'muted') : '') + '<span class="cc-sig-s" title="' + esc(t('Score: urgency or value, 0–100')) + '"><span class="cc-att-b"><i style="width:' + Math.max(4, Math.min(100, s.score || 0)) + '%"></i></span><b>' + n0(s.score) + '</b></span></div>'
       + '<h4>' + esc(s.title) + '</h4><p class="cc-sig-why"><b>' + t('Why') + ':</b> ' + esc(s.explanation || '') + '</p>'
       + (s.action_hint ? '<p class="cc-sig-do"><b>' + t('Suggested') + ':</b> ' + esc(s.action_hint) + (s.owner_hint ? ' <span class="muted">· ' + t('Who') + ': ' + esc(s.owner_hint) + '</span>' : '') + '</p>' : '')
-      + sigAssigned(s)
+      + sigAssigned(s) + sigDone(s)
       + '<div class="cc-sig-f"><span class="muted">' + esc(t('First seen') + ' ' + String(s.first_seen || '').slice(0, 10)) + (s.status_by && !sigOpen(s) ? ' · ' + esc(s.status_by) : '') + '</span>' + subj + '<span class="cc-sig-b">' + acts + '</span></div></article>';
   }
-  /* who the signal was sent to (latest first), from the comments the Assign popup leaves on the CEO Signal */
+  /* what was done: the note the assignee (or the CEO) wrote when marking it Actioned */
+  function sigDone(s) {
+    if (s.status !== 'Actioned' || !s.status_note || /^Back:/.test(s.status_note)) return '';
+    return '<p class="cc-sig-done">' + icon('check') + '<span>' + t('Actioned by') + ' <b>' + esc(s.status_by_name || s.status_by || '') + '</b> · <bdi>' + esc(String(s.status_on || '').slice(0, 16).replace('T', ' ')) + '</bdi> — <q>' + esc(s.status_note) + '</q></span></p>';
+  }
+  /* who the signal was sent to (latest first), from the comments the Assign popup (or auto-assign) leaves on the CEO Signal */
   function sigAssigned(s) {
     const xs = (s.assignments || []).slice().reverse(); if (!xs.length) return '';
     const when = v => String(v || '').slice(0, 16).replace('T', ' ');
-    return '<ul class="cc-sig-as">' + xs.slice(0, 3).map((a, i) => '<li' + (i ? ' class="muted"' : '') + '>' + icon('check') + '<span>' + t(a.type === 'justify' ? 'Justification requested from' : 'Assigned to') + ' <b>' + esc(a.to) + '</b> · <bdi>' + esc(when(a.on)) + '</bdi>'
+    return '<ul class="cc-sig-as">' + xs.slice(0, 3).map((a, i) => '<li' + (i ? ' class="muted"' : '') + '>' + icon('check') + '<span>' + t(a.type === 'justify' ? 'Justification requested from' : a.auto ? 'Auto-assigned to' : 'Assigned to') + ' <b>' + esc(a.to) + '</b> · <bdi>' + esc(when(a.on)) + '</bdi>'
       + (a.note ? ' — <q>' + esc(a.note) + '</q>' : '') + '</span></li>').join('') + (xs.length > 3 ? '<li class="muted">… ' + n0(xs.length - 3) + ' ' + t('earlier') + '</li>' : '') + '</ul>';
   }
   async function sigClick(d, el) {
@@ -1027,6 +1034,110 @@
       return true;
     }
     if (d.saSend || d.saRetry) { saSend(); return true; }
+    return false;
+  }
+  /* ───────── Auto-assign (CEO): which employees each type of signal goes to without asking ─────────
+     ceo_signals action=auto_rules (every type, who gets it, open signals now, active employees) and action=set_auto (rules, users),
+     stored in DocType "CEO Signal Auto Assign". After each run (every 15 minutes) every open signal of a type gets an ERP ToDo for its
+     employees, once; saving here assigns the ones already open. Assignees see them in My Sales, where Actioned needs a note. */
+  Object.assign(AR, { 'Auto-assign': 'الإسناد التلقائي', 'Auto-assigned to': 'أُسند تلقائيًا إلى', 'Actioned by': 'نُفّذ بواسطة', 'Not assigned': 'غير مُسند', 'Assign': 'إسناد', 'Change': 'تغيير',
+    'open now': 'مفتوح الآن', 'types assigned': 'أنواع مُسندة', 'Assign the whole group': 'إسناد المجموعة كلها', 'All BDMs': 'كل مديري تطوير الأعمال', 'Save': 'حفظ', 'Saving…': 'جارٍ الحفظ…',
+    'Stop auto-assigning': 'إيقاف الإسناد التلقائي', 'Saved.': 'تم الحفظ.', 'open signals assigned now.': 'مؤشرات مفتوحة أُسندت الآن.', 'Could not save:': 'تعذر الحفظ:', 'Loading…': 'جارٍ التحميل…',
+    'Auto-assign:': 'إسناد تلقائي:', 'types': 'أنواع', 'Business Development Managers': 'مديرو تطوير الأعمال', 'Some signals could not be assigned:': 'تعذر إسناد بعض المؤشرات:',
+    'Only the CEO or a System Manager can change auto-assignment.': 'لا يغير الإسناد التلقائي إلا الرئيس التنفيذي أو مدير النظام.',
+    'Every new signal of a type goes to the employees chosen here as soon as it is detected (checked every 15 minutes); saving also assigns the ones already open. Each employee gets an ERP ToDo and a notification, and sees the signal in My Sales with an Actioned button: they must write what they did, and you see it on the card. Changing a type does not take back signals already assigned.': 'كل مؤشر جديد من نوعٍ ما يُسند إلى الموظفين المختارين هنا فور اكتشافه (يُفحص كل 15 دقيقة)، والحفظ يُسند المفتوح منها الآن. يحصل كل موظف على مهمة في النظام وإشعار، ويرى المؤشر في لوحة مبيعاتي مع زر «تم التنفيذ»: عليه أن يكتب ما فعله، وتراه على البطاقة. تغيير النوع لا يسحب المؤشرات المسندة سابقًا.',
+    'Saving assigns the open signals of these types now.': 'الحفظ يُسند المؤشرات المفتوحة من هذه الأنواع الآن.', 'The current choice differs between these types; saving gives them all the same employees.': 'الاختيار الحالي يختلف بين هذه الأنواع؛ الحفظ يمنحها جميعًا الموظفين أنفسهم.' });
+  const AA = { data: null, busy: false, err: '', open: null, q: '', users: [], saving: false, error: '', msg: '', warn: '' };
+  const canAuto = () => ((window.frappe && frappe.user_roles) || []).some(r => ['CEO', 'System Manager'].includes(r)) || me() === 'info@dmgroupksa.com';
+  async function aaLoad() {
+    if (AA.busy) return; AA.busy = true; AA.err = ''; render();
+    try { AA.data = await post('ceo_signals', { action: 'auto_rules' }); } catch (e) { if (disposed || (e && e.name === 'AbortError')) return; AA.err = e.message || String(e); }
+    AA.busy = false; if (!disposed) render();
+  }
+  const aaPerson = u => ((AA.data && AA.data.people) || []).find(x => x.user === u);
+  const aaName = u => { const p = aaPerson(u); return p ? p.name : u; };
+  const aaKindLabel = k => (SIG_KINDS.find(x => x[0] === k) || [k, k])[1];
+  function aaPage() {
+    if (AA.err) return stateBox('error', 'Source unavailable', AA.err) + '<p class="cc-center"><button type="button" class="cc-btn" data-aa-reload="1">' + t('Retry') + '</button></p>';
+    if (!AA.data) { if (!AA.busy) setTimeout(aaLoad, 0); return '<p class="muted aa-wait" role="status">' + t('Loading…') + '</p>'; }
+    const types = AA.data.types || [], edit = !!AA.data.can_edit, bdms = (AA.data.people || []).filter(p => p.bdm);
+    const intro = '<p class="cc-note aa-intro">' + esc(t('Every new signal of a type goes to the employees chosen here as soon as it is detected (checked every 15 minutes); saving also assigns the ones already open. Each employee gets an ERP ToDo and a notification, and sees the signal in My Sales with an Actioned button: they must write what they did, and you see it on the card. Changing a type does not take back signals already assigned.')) + '</p>'
+      + (AA.msg ? '<p class="sa-ok aa-msg" role="status">' + icon('check') + '<span>' + esc(AA.msg) + '</span></p>' : '') + (AA.warn ? '<p class="cc-neg" role="alert">' + t('Some signals could not be assigned:') + ' ' + esc(AA.warn) + '</p>' : '')
+      + (edit ? '' : '<p class="cc-note warn">' + t('Only the CEO or a System Manager can change auto-assignment.') + '</p>')
+      + '<p class="cc-basis aa-sum"><b>' + n0(types.filter(x => x.users.length).length) + '</b> / ' + n0(types.length) + ' ' + t('types assigned') + (bdms.length ? ' · ' + t('Business Development Managers') + ': ' + esc(bdms.map(p => p.name).join(', ')) : '') + '</p>';
+    const row = x => '<div class="aa-row"><div class="aa-t"><b>' + esc(x.label) + '</b><small>' + esc(t(SIG_DEPT[x.department] || x.department)) + ' · ' + n0(x.open) + ' ' + t('open now') + '</small></div>'
+      + '<div class="aa-who">' + (x.users.length ? x.users.map(u => '<span class="aa-tag' + (aaPerson(u) && aaPerson(u).bdm ? ' bdm' : '') + '">' + esc(aaName(u)) + '</span>').join('') : '<span class="muted">' + t('Not assigned') + '</span>') + '</div>'
+      + (edit ? '<button type="button" class="cc-btn sm' + (x.users.length ? '' : ' primary') + '" data-aa-pick="rule:' + esc(x.rule) + '" data-fk="aa:rule:' + esc(x.rule) + '">' + t(x.users.length ? 'Change' : 'Assign') + '</button>' : '') + '</div>';
+    const groups = SIG_KINDS.map(([k]) => {
+      const xs = types.filter(x => x.kind === k); if (!xs.length) return '';
+      const head = edit ? '<button type="button" class="cc-btn sm ghost" data-aa-pick="kind:' + esc(k) + '" data-fk="aa:kind:' + esc(k) + '">' + t('Assign the whole group') + '</button>' : '';
+      return '<section class="cc-panel aa-group k-' + esc(k.toLowerCase().replace(/\s+/g, '-')) + '"><header class="aa-gh"><h3>' + esc(t(aaKindLabel(k))) + ' <span class="muted">' + n0(xs.filter(x => x.users.length).length) + '/' + n0(xs.length) + '</span></h3>' + head + '</header><div class="aa-rows">' + xs.map(row).join('') + '</div></section>';
+    }).join('');
+    return intro + '<div class="aa-groups">' + groups + '</div>';
+  }
+  /* the picker: one type (rule:x) or every type of a kind (kind:Risk) */
+  function aaOpen(key) {
+    const types = (AA.data && AA.data.types) || [], p = key.split(':'), rules = p[0] === 'kind' ? types.filter(x => x.kind === p[1]) : types.filter(x => x.rule === p[1]);
+    if (!rules.length) return;
+    const first = JSON.stringify(rules[0].users), same = rules.every(x => JSON.stringify(x.users) === first);
+    AA.open = { key, rules: rules.map(x => x.rule), title: p[0] === 'kind' ? t(aaKindLabel(p[1])) + ' (' + n0(rules.length) + ' ' + t('types') + ')' : rules[0].label, mixed: !same, had: rules.some(x => x.users.length), open: rules.reduce((a, x) => a + (x.open || 0), 0) };
+    AA.users = same ? rules[0].users.slice() : []; AA.q = ''; AA.error = ''; AA.saving = false;
+    render(); setTimeout(() => focusFk('aaq'), 0);
+  }
+  function aaClose() { if (AA.saving || !AA.open) return; const back = 'aa:' + AA.open.key; AA.open = null; render(); focusFk(back); }
+  const aaHay = p => (p.name + ' ' + (p.designation || '') + ' ' + (p.department || '') + ' ' + p.user + (p.bdm ? ' bdm' : '')).toLowerCase();
+  function aaModal() {
+    if (!AA.open || !AA.data) return '';
+    const o = AA.open, q = AA.q.toLowerCase(), people = (AA.data.people || []).slice().sort((a, b) => (b.bdm - a.bdm) || String(a.name).localeCompare(String(b.name)));
+    const bdms = people.filter(p => p.bdm), allB = bdms.length && bdms.every(p => AA.users.includes(p.user));
+    const dis = AA.saving ? ' disabled' : '';
+    const list = '<div class="sa-people aa-people" role="listbox" aria-multiselectable="true" aria-label="' + esc(t('Employees')) + '">' + people.map(p => {
+      const ini = String(p.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase(), on = AA.users.includes(p.user);
+      return '<button type="button" role="option" class="sa-p" data-aa-user="' + esc(p.user) + '" data-fk="aau:' + esc(p.user) + '" data-hay="' + esc(aaHay(p)) + '" aria-selected="' + on + '"' + (q && !aaHay(p).includes(q) ? ' hidden' : '') + dis
+        + '><span class="sa-av" aria-hidden="true">' + esc(ini) + '</span><span class="sa-pn"><b>' + esc(p.name) + (p.bdm ? ' <span class="aa-tag bdm">BDM</span>' : '') + '</b><small>' + esc([p.designation, p.department].filter(Boolean).join(' · ')) + '</small></span>' + (on ? icon('check') : '') + '</button>';
+    }).join('') + '<p class="muted sa-none"' + (people.some(p => !q || aaHay(p).includes(q)) ? ' hidden' : '') + '>' + t('No employee matches') + '</p></div>';
+    const chips = AA.users.length ? '<div class="sa-chosen" role="group" aria-label="' + esc(t('Chosen employees')) + '">' + AA.users.map(u => '<button type="button" class="sa-chip" data-aa-user="' + esc(u) + '" data-fk="aac:' + esc(u) + '"' + dis + ' aria-label="' + esc(t('Remove') + ' ' + aaName(u)) + '">' + esc(aaName(u)) + '<span aria-hidden="true">×</span></button>').join('') + '</div>' : '';
+    return '<div class="cc-backdrop ap-modal-bg"></div><div class="ap-modal sa-modal aa-modal" role="dialog" aria-modal="true" aria-labelledby="aa-t">'
+      + '<header class="sa-head"><div><h3 id="aa-t">' + t('Auto-assign:') + ' ' + esc(o.title) + '</h3><p class="muted">' + n0(o.open) + ' ' + t('open now') + '</p></div><button type="button" class="cc-close" data-aa-close="1" data-fk="aaclose" aria-label="' + t('Close') + '"' + dis + '>' + icon('x') + '</button></header>'
+      + (o.mixed ? '<p class="cc-note warn">' + t('The current choice differs between these types; saving gives them all the same employees.') + '</p>' : '')
+      + (bdms.length ? '<p><button type="button" class="cc-btn sm" data-aa-bdm="1" data-fk="aabdm" aria-pressed="' + !!allB + '"' + dis + '>' + (allB ? icon('check') + ' ' : '') + t('All BDMs') + ' <b>' + n0(bdms.length) + '</b></button></p>' : '')
+      + '<label class="ap-reason-box"><span>' + t('Employees') + (AA.users.length ? ': <b>' + n0(AA.users.length) + ' ' + t('chosen') + '</b>' : ' <span class="muted">' + t('(choose one or more)') + '</span>') + '</span><input type="search" class="cc-input" data-aa-q data-fk="aaq" autocomplete="off" placeholder="' + esc(t('Search name, department or designation')) + '" value="' + esc(AA.q) + '"' + dis + '></label>'
+      + chips + list
+      + (AA.error ? '<p class="cc-neg" role="alert">' + t('Could not save:') + ' ' + esc(AA.error) + '</p>' : '')
+      + '<p class="cc-basis">' + t('Saving assigns the open signals of these types now.') + '</p>'
+      + '<footer><button type="button" class="cc-btn" data-aa-close="1" data-fk="aacancel"' + dis + '>' + t('Cancel') + '</button>'
+      + (o.had ? '<button type="button" class="cc-btn" data-aa-clear="1" data-fk="aaclear"' + dis + '>' + t('Stop auto-assigning') + '</button>' : '')
+      + '<button type="button" class="cc-btn primary" data-aa-save="1" data-fk="aasave"' + (AA.saving || !AA.users.length ? ' disabled' : '') + '>' + t(AA.saving ? 'Saving…' : 'Save') + '</button></footer></div>';
+  }
+  function aaFilter() {
+    const q = AA.q.toLowerCase(); let any = false;
+    host.querySelectorAll('.aa-people .sa-p').forEach(b => { const hit = !q || b.dataset.hay.includes(q); b.hidden = !hit; any = any || hit; });
+    const none = host.querySelector('.aa-people .sa-none'); if (none) none.hidden = any;
+  }
+  async function aaSave(clear) {
+    if (!AA.open || AA.saving) return;
+    const users = clear ? [] : AA.users.slice(); if (!clear && !users.length) return;
+    AA.saving = true; AA.error = ''; render();
+    try {
+      const r = await post('ceo_signals', { action: 'set_auto', rules: AA.open.rules.join(','), users: JSON.stringify(users) });
+      const back = 'aa:' + AA.open.key; AA.data = r; AA.open = null; AA.saving = false;
+      AA.msg = t('Saved.') + (r.assigned ? ' ' + n0(r.assigned) + ' ' + t('open signals assigned now.') : ''); AA.warn = (r.errors && r.errors.auto_assign) || '';
+      render(); focusFk(back);
+      /* the cards show who got them */
+      if (r.assigned) signalsLoad(false).then(x => { x._key = key(); S.signals = x; if (!disposed) render(); }).catch(() => {});
+    } catch (e) { if (disposed || (e && e.name === 'AbortError')) return; AA.saving = false; AA.error = e.message || String(e); render(); }
+  }
+  function aaClick(d) {
+    if (d.sigView) { const SG = S.sig || (S.sig = { kind: '', dept: '', handled: false, n: 30 }); SG.view = d.sigView; AA.msg = ''; AA.warn = ''; render(); if (d.sigView === 'auto' && !AA.data) aaLoad(); return true; }
+    if (d.aaReload) { AA.err = ''; aaLoad(); return true; }
+    if (d.aaPick) { aaOpen(d.aaPick); return true; }
+    if (!AA.open) return false;
+    if (d.aaClose) { aaClose(); return true; }
+    if (AA.saving) return true;
+    if (d.aaUser) { AA.users = AA.users.includes(d.aaUser) ? AA.users.filter(u => u !== d.aaUser) : AA.users.concat(d.aaUser); AA.error = ''; render(); return true; }
+    if (d.aaBdm) { const b = AA.data.people.filter(p => p.bdm).map(p => p.user), all = b.every(u => AA.users.includes(u)); AA.users = all ? AA.users.filter(u => !b.includes(u)) : AA.users.concat(b.filter(u => !AA.users.includes(u))); render(); return true; }
+    if (d.aaSave) { aaSave(false); return true; }
+    if (d.aaClear) { aaSave(true); return true; }
     return false;
   }
   /* ───────── Finance Dashboard (CEO): a reporting month against a comparison month, from the General Ledger (server script
@@ -1771,7 +1882,7 @@
       + (S.refreshError ? '<div class="cc-note bad">' + t('Could not refresh:') + ' ' + esc(S.refreshError) + ' <button class="cc-link" data-action="refresh">' + t('Retry') + '</button></div>' : '');
     const foot = S.tab === 'approvals' ? t('Decisions are applied through the ERP workflow with your own permissions, exactly like the button on each form, and are recorded in the document history. Priority rules: urgent = deadline within 3 days, in progress or value ≥ 50,000; high = deadline within 14 days or value ≥ 10,000; routine = requests under 1,000; stale = dates already passed.')
       : 'Read-only. Actions include all open work regardless of the performance period. Unavailable, restricted or unconfigured sources are labelled, never shown as zero. Policy ' + esc(S.boot?.policy?.version || '') + ': stalled = ' + esc(S.boot?.policy?.stale_days || 14) + ' days without change; receivables follow-up after ' + esc(S.boot?.policy?.ar_followup_days || 60) + ' days overdue.';
-    const layer = S.tab === 'approvals' ? apDrawer() + apModal() + (AP.toast ? '<div class="ap-toast" role="status">' + esc(AP.toast) + '</div>' : '') : drawer() + saModal();
+    const layer = S.tab === 'approvals' ? apDrawer() + apModal() + (AP.toast ? '<div class="ap-toast" role="status">' + esc(AP.toast) + '</div>' : '') : drawer() + saModal() + aaModal();
     host.innerHTML = '<div class="cc-app">' + toolbar() + chips() + tabs() + '<div class="cc-sheet" role="tabpanel" id="cc-panel" aria-labelledby="cc-tab-' + S.tab + '">' + notes + body + '<p class="cc-footnote">' + foot + '</p></div></div><div class="cc-layer">' + layer + '</div>';
         showNames();
     const dialog = host.querySelector('.ap-modal') || host.querySelector('.cc-drawer');
@@ -1812,6 +1923,7 @@
     if (el.tagName === 'A') return;
     if (apClick(el, d)) return;
     if ((d.sigAssign || d.sigJustify || SA.open) && saClick(d)) return;
+    if ((d.sigView || d.aaReload || d.aaPick || AA.open) && aaClick(d)) return;
     if (d.sigKind !== undefined || d.sigHandled || d.sigMore || d.sigRefresh || d.sigSet) { sigClick(d, el); return; }
     if (d.tab) return switchTab(d.tab);
     if (d.lang) { if (S.lang !== d.lang) { S.lang = d.lang; persist(); UI.pop = null; render(); } return; }
@@ -1866,6 +1978,7 @@
     if (ev.key !== 'Escape') return;
     if (UI.pop) { closePop(true); return; }
     if (SA.open) { saClose(); return; }
+    if (AA.open) { aaClose(); return; }
     if (AP.confirm && !AP.confirm.running) { AP.confirm = null; render(); }
     else if (AP.open) { AP.open = null; render(); }
     else if (S.drawer) { S.drawer = null; render(); }
@@ -1884,6 +1997,7 @@
   host.addEventListener('input', ev => {
     if (ev.target.matches('[data-fs]')) { UI.fs = ev.target.value; render(); return; }
     if (ev.target.matches('[data-sa-q]')) { SA.q = ev.target.value.trim(); saFilter(); return; }
+    if (ev.target.matches('[data-aa-q]')) { AA.q = ev.target.value.trim(); aaFilter(); return; }
     if (!ev.target.matches('[data-search]')) return;
     const v = ev.target.value; clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { S.q = v.trim(); S.page = 0; if (S.tab === 'overview' && S.queueAll) loadAll(); else render(); }, 250);
@@ -1891,7 +2005,8 @@
   host.addEventListener('keydown', ev => {
     /* the field guard above keeps Escape from the document, so the popup closes here */
     if (ev.key === 'Escape' && SA.open) { ev.preventDefault(); saClose(); return; }
-    if (ev.key === 'Tab' && (S.drawer || AP.open || AP.confirm || SA.open)) {
+    if (ev.key === 'Escape' && AA.open) { ev.preventDefault(); aaClose(); return; }
+    if (ev.key === 'Tab' && (S.drawer || AP.open || AP.confirm || SA.open || AA.open)) {
       const dialog = host.querySelector('.ap-modal') || host.querySelector('.cc-drawer');
       if (!dialog) return;
       const f = [...dialog.querySelectorAll('button:not([disabled]):not([hidden]), a[href], textarea:not([disabled]), input:not([disabled])')]; if (!f.length) return;

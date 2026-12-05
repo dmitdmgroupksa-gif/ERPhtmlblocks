@@ -1,4 +1,4 @@
-# Server Script · type API · method: ceo_management_insights        (CEO Command Centre v2 · "Management Insights" tab)
+# Server Script · type API · method: ceo_management_insights        (CEO Command Centre · "Management Insights" tab)
 # Replaces the number-card workspaces "Management Insights" and "Payments & Collections". Read-only.
 # Access: CFG["roles"] only (CEO, Finance Manager) (company-wide money: sales, collections, payments, cash & bank, inventory value).
 #

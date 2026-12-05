@@ -48,7 +48,21 @@ function data(scope, sp) {
   };
 }
 const CALLS = [];
+/* ceo_signals for the assignee: action=mine (their open CEO signals), action=done (Actioned with a note) */
+const SIG = [{ name: 'sg1', kind: 'Opportunity', rule: 'dormant_customer', department: 'sales', title: 'Najd Builders: no order for 120 days', explanation: 'Last order 2026-08-01; they ordered every month before.',
+  action_hint: 'Call them and offer the new price list.', subject_doctype: 'Customer', subject_name: 'CUST-0001', assigned_by: 'info@dmgroupksa.com', assigned_by_name: 'Samiulla Nakwa', assigned_on: TODAY + ' 08:00:00', note: '', auto: 1 },
+  { name: 'sg2', kind: 'Risk', rule: 'customer_payment_risk', department: 'finance', title: 'Gulf Co: SAR 120K overdue', explanation: 'Oldest invoice 95 days.', action_hint: '', subject_doctype: '', subject_name: '',
+    assigned_by: 'info@dmgroupksa.com', assigned_by_name: 'Samiulla Nakwa', assigned_on: TODAY + ' 07:00:00', note: 'Visit them this week', auto: 0 }];
+const SIGCALLS = [];
 const methods = {
+  ceo_signals: (a, db) => {
+    SIGCALLS.push(a);
+    if (a.action === 'done') {
+      if (db.__sigFail) { const e = new Error('frappe.exceptions.ValidationError: This signal is not assigned to you.'); e.status = 417; throw e; }
+      db.__sig = (db.__sig || []).filter(x => x.name !== a.name); return { name: a.name, status: 'Actioned' };
+    }
+    return { signals: db.__sig || [], done_30d: db.__sig ? 2 : 0, asof: TODAY };
+  },
   my_sales_dashboard_data: (a, db) => {
     CALLS.push(a);
     if (db.__scope === 'none') { const e = new Error('frappe.exceptions.ValidationError: Your user is not linked to a Sales Person. HR or IT must set Employee > User ID and Sales Person > Employee.'); e.status = 417; throw e; }
@@ -68,6 +82,7 @@ run({
     const all = await content(t); H.assert.doesNotMatch(all, /Invoiced|Outstanding|Overdue|Collected/); H.ok('salesperson sees no invoiced / outstanding / overdue / collected figures');
     H.assert.equal((await t.$('[data-act="pending"] b').innerText()).trim(), '8'); H.ok('priorities = follow-up overdue 1 + quotation expiring 1 + due today 1 + task 1 + on hold 1 + past delivery 1 + open quotations 2 (no invoice actions)');
     H.assert.match(await t.$('[data-ref="stamp"]').innerText(), /Your figures · Ali Hassan/); H.ok('header states the scope: your figures');
+    H.assert.equal(await t.$('.ms-sig').count(), 0); H.assert.ok(SIGCALLS.some(a => a.action === 'mine')); H.ok('no CEO signals assigned: no panel');
   },
   interactions: async (t, H) => {
     H.assert.equal(await t.$('[data-act="tab"][data-v="team"]').count(), 0); H.ok('salesperson: no Team tab');
@@ -97,6 +112,29 @@ run({
     t = await H.open({ __scope: 'all' }, { frappe: { user_roles: ['CEO'] } }); await t.idle();
     H.assert.equal(await t.$('[data-act="tab"][data-v="invoices"]').count(), 0); H.assert.doesNotMatch(await content(t), /Invoiced|Outstanding|Collected/); H.ok('CEO-level: no invoices here either');
     H.assert.deepEqual(t.errors, []); await t.ctx.close();
+    /* a BDM with signals from the CEO: Actioned needs a note on what was done */
+    const sdb = { __scope: 'own', __sig: JSON.parse(JSON.stringify(SIG)) };
+    t = await H.open(sdb, { frappe: { user_roles: ['Salesman'] } }); await t.idle(); await t.$('.ms-sig').waitFor();
+    let sg = await t.$('.ms-sig').innerText();
+    H.assert.match(sg, /Signals from the CEO\s*2[\s\S]*2 actioned in the last 30 days[\s\S]*OPPORTUNITY\s*Najd Builders: no order for 120 days[\s\S]*Why: Last order[\s\S]*Suggested: Call them[\s\S]*Assigned automatically/i);
+    H.assert.match(sg, /Gulf Co: SAR 120K overdue[\s\S]*CEO note: Visit them this week[\s\S]*Assigned by Samiulla Nakwa/); H.assert.equal(await t.$('.ms-sig a[href*="customer/CUST-0001"]').count(), 1);
+    await t.$('[data-act="tab"][data-v="quotes"]').click(); await t.idle(); H.assert.equal(await t.$('.ms-sig-i').count(), 2); await t.$('[data-act="tab"][data-v="overview"]').click(); await t.idle();
+    H.ok('BDM: the CEO signals above every tab, with why, suggested action, the CEO note, who assigned it and the record link');
+    await t.$('[data-act="sigopen"][data-v="sg1"]').click(); await t.page.waitForTimeout(60);
+    H.assert.equal(await t.page.evaluate(() => { const a = window.root_element.activeElement; return a && a.getAttribute('data-sig-note'); }), 'sg1');
+    const save = t.$('[data-act="sigsave"][data-v="sg1"]'); H.assert.ok(await save.isDisabled());
+    await t.$('[data-sig-note="sg1"]').fill('called'); H.assert.ok(await save.isDisabled()); await H.shot(t.page, 'ceo-signals-form-1440', { fullPage: false });
+    await t.$('[data-sig-note="sg1"]').fill('Called Eng. Fahad; they ordered 200 pcs on SAL-ORD-0123.'); H.assert.ok(!(await save.isDisabled()));
+    await save.click(); await t.page.waitForTimeout(250);
+    H.assert.deepEqual(SIGCALLS.filter(a => a.action === 'done').pop(), { action: 'done', name: 'sg1', note: 'Called Eng. Fahad; they ordered 200 pcs on SAL-ORD-0123.' });
+    sg = await t.$('.ms-sig').innerText(); H.assert.match(sg, /Marked as actioned\. The CEO can see your note: Najd Builders/); H.assert.equal(await t.$('.ms-sig-i').count(), 1); H.assert.match(sg, /3 actioned in the last 30 days/);
+    H.ok('Actioned opens a note box: under 10 characters it cannot be sent; the note goes to the server and the signal leaves the list');
+    sdb.__sigFail = true; await t.$('[data-act="sigopen"][data-v="sg2"]').click(); await t.$('[data-sig-note="sg2"]').fill('Visited, they pay on the 15th.'); await t.$('[data-act="sigsave"][data-v="sg2"]').click(); await t.page.waitForTimeout(250);
+    H.assert.match(await t.$('.ms-sig-i').innerText(), /Could not save: This signal is not assigned to you\./); H.assert.equal(await t.$('[data-sig-note="sg2"]').inputValue(), 'Visited, they pay on the 15th.');
+    await t.$('[data-act="sigcancel"][data-v="sg2"]').click(); H.assert.equal(await t.$('[data-sig-note]').count(), 0); H.ok('a refused save shows the reason and keeps the note; Cancel closes the box');
+    H.assert.deepEqual(t.errors, []); await H.shot(t.page, 'ceo-signals-1440', { fullPage: false }); await t.ctx.close();
+    t = await H.open({ __scope: 'own', __sig: JSON.parse(JSON.stringify(SIG)) }, { frappe: { user_roles: ['Salesman'] }, viewport: { width: 390, height: 900 } }); await t.idle(); await t.$('.ms-sig').waitFor();
+    await t.$('[data-act="sigopen"][data-v="sg1"]').click(); H.assert.ok(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)); await H.shot(t.page, 'ceo-signals-390', { fullPage: false }); await t.ctx.close(); H.ok('390px: panel and note box fit');
     t = await H.open({ __scope: 'none' }, { frappe: { user_roles: ['Sales User'] } }); await t.idle();
     H.assert.match(await t.$('[data-ref="content"]').innerText(), /not linked to a Sales Person/); H.assert.equal(await t.$('.dms-kpi').count(), 0);
     await t.ctx.close(); H.ok('unlinked user: a clear message and no figures');

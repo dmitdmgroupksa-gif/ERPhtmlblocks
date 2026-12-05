@@ -48,7 +48,12 @@
       var who = m.scope === 'own' ? L('Your figures') + (m.sales_persons.length ? ' · ' + m.sales_persons.map(function (s) { return s.sales_person; }).join(', ') : '') : m.scope === 'team' ? L('Your department') + ' · ' + m.departments.join(', ') : L('All salespeople');
       return who + (F.sp ? ' · ' + F.sp : '');
     },
+    banner: function () { return sigBanner(); },
+    onAct: function (a, v) { return sigAct(a, v); },
+    onInput: function (n) { return sigInput(n); },
+    afterRender: function () { sigRefocus(); },
     load: function () {
+      sigLoad();
       run('ms', function () {
         return callP('my_sales_dashboard_data', { from_date: PERIOD[0], to_date: PERIOD[1], company: F.company || '', sales_person: F.sp || '' }).then(function (d) {
           if (d && d.meta && d.meta.scope === 'own') { APP.filters = APP.filters.filter(function (f) { return f.k !== 'sp'; }); }
@@ -60,6 +65,66 @@
     content: function (x, AM) { return view(x, AM); },
     drill: function (id) { return drill(id); }
   };
+
+  /* ---- Signals from the CEO: CEO Signals assigned to the signed-in user (the CEO's auto-assign rules or the Assign button).
+     Server script ceo_signals: action=mine lists them (open ToDo on the signal, signal still open); action=done marks one Actioned
+     with the user's note on what they did, closes their ToDo and notifies the CEO. The note is required (10+ characters). ---- */
+  Object.assign(AR, { 'Signals from the CEO': 'مؤشرات من الرئيس التنفيذي', 'Assigned to you. When you have dealt with one, mark it Actioned and write what you did: the CEO sees your note.': 'مُسندة إليك. عند الانتهاء من أحدها، علّمه «تم التنفيذ» واكتب ما فعلته: يرى الرئيس التنفيذي ملاحظتك.',
+    'Actioned': 'تم التنفيذ', 'What did you do?': 'ماذا فعلت؟', 'required, at least 10 characters': 'إلزامي، 10 أحرف على الأقل', 'Mark as actioned': 'تأكيد التنفيذ', 'Saving…': 'جارٍ الحفظ…', 'Cancel': 'إلغاء',
+    'Why': 'السبب', 'Suggested': 'المقترح', 'CEO note': 'ملاحظة الرئيس التنفيذي', 'Assigned automatically': 'أُسند تلقائيًا', 'Assigned by': 'أسنده', 'Marked as actioned. The CEO can see your note:': 'تم التنفيذ. يرى الرئيس التنفيذي ملاحظتك:',
+    'Could not save:': 'تعذر الحفظ:', 'Risk': 'خطر', 'Opportunity': 'فرصة', 'Anomaly': 'حالة شاذة', 'Recommendation': 'توصية', 'Financial Comment': 'تعليق مالي', 'actioned in the last 30 days': 'نُفّذت خلال آخر 30 يومًا' });
+  var SIG_OK = '<svg class="dms-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var SGN = { list: null, done: 0, open: '', notes: {}, busy: '', err: {}, ok: '', focus: null };
+  function sigLoad() {
+    var g = GEN;
+    callP('ceo_signals', { action: 'mine' }).then(function (r) { if (g !== GEN || destroyed) { return; } SGN.list = (r && r.signals) || []; SGN.done = (r && r.done_30d) || 0; soon(); },
+      function () { if (g !== GEN || destroyed) { return; } SGN.list = []; soon(); });   // nothing assigned, or no access: no panel
+  }
+  function sigPaint() { var b = $('[data-ref="banner"]'); if (b) { b.innerHTML = sigBanner(); } sigRefocus(); }
+  function sigRefocus() { var f = SGN.focus; SGN.focus = null; if (!f) { return; } var n = HOST.querySelector('[data-fk="' + f + '"]'); if (n) { try { n.focus({ preventScroll: true }); } catch (e) { n.focus(); } if (n.tagName === 'TEXTAREA') { n.selectionStart = n.selectionEnd = n.value.length; } } }
+  function sigBanner() {
+    var xs = SGN.list || []; if (!xs.length && !SGN.ok) { return ''; }
+    return '<section class="ms-sig" aria-labelledby="ms-sig-t"><div class="ms-sig-h"><h2 id="ms-sig-t">' + esc(L('Signals from the CEO')) + (xs.length ? ' <span class="ms-sig-n">' + num(xs.length) + '</span>' : '') + '</h2>'
+      + '<p class="dms-sm">' + esc(L('Assigned to you. When you have dealt with one, mark it Actioned and write what you did: the CEO sees your note.')) + (SGN.done ? ' · ' + num(SGN.done) + ' ' + esc(L('actioned in the last 30 days')) : '') + '</p></div>'
+      + (SGN.ok ? alertBox('info', SIG_OK + ' ' + esc(SGN.ok)) : '') + (xs.length ? '<div class="ms-sig-l">' + xs.map(sigItem).join('') + '</div>' : '') + '</section>';
+  }
+  function sigItem(s) {
+    var k = String(s.kind || '').toLowerCase().replace(/\s+/g, '-'), nm = s.name, open = SGN.open === nm, busy = SGN.busy === nm, txt = SGN.notes[nm] || '';
+    var who = s.auto ? L('Assigned automatically') : L('Assigned by') + ' ' + (s.assigned_by_name || s.assigned_by || '');
+    var subj = s.subject_doctype && s.subject_name ? docLink(s.subject_doctype, s.subject_name, s.subject_doctype + ': ' + s.subject_name) : '';
+    var act = open
+      ? '<div class="ms-sig-form"><label><span>' + esc(L('What did you do?')) + ' <small>(' + esc(L('required, at least 10 characters')) + ')</small></span><textarea class="dms-input" rows="3" maxlength="1500" data-sig-note="' + esc(nm) + '" data-fk="signote:' + esc(nm) + '"' + (busy ? ' disabled' : '') + '>' + esc(txt) + '</textarea></label>'
+        + (SGN.err[nm] ? alertBox('err', esc(L('Could not save:') + ' ' + SGN.err[nm])) : '')
+        + '<div class="ms-sig-b"><button type="button" class="dms-btn" data-act="sigcancel" data-v="' + esc(nm) + '" data-fk="sigcancel:' + esc(nm) + '"' + (busy ? ' disabled' : '') + '>' + esc(L('Cancel')) + '</button>'
+        + '<button type="button" class="dms-btn dms-btn-primary" data-act="sigsave" data-v="' + esc(nm) + '" data-fk="sigsave:' + esc(nm) + '"' + (busy || txt.trim().length < 10 ? ' disabled' : '') + '>' + esc(L(busy ? 'Saving…' : 'Mark as actioned')) + '</button></div></div>'
+      : '<div class="ms-sig-b"><button type="button" class="dms-btn dms-btn-primary dms-btn-sm" data-act="sigopen" data-v="' + esc(nm) + '" data-fk="sigopen:' + esc(nm) + '">' + SIG_OK + esc(L('Actioned')) + '</button></div>';
+    return '<article class="ms-sig-i k-' + esc(k) + '"><div class="ms-sig-k"><b>' + esc(L(s.kind || '')) + '</b></div><h3>' + bdi(s.title) + '</h3>'
+      + '<p class="ms-sig-p"><b>' + esc(L('Why')) + ':</b> ' + bdi(s.explanation || '') + '</p>' + (s.action_hint ? '<p class="ms-sig-p"><b>' + esc(L('Suggested')) + ':</b> ' + bdi(s.action_hint) + '</p>' : '')
+      + (s.note ? '<p class="ms-sig-note"><b>' + esc(L('CEO note')) + ':</b> ' + bdi(s.note) + '</p>' : '')
+      + '<div class="ms-sig-f"><span class="dms-sm">' + esc(who) + (s.assigned_on ? ' · ' + esc(fmtDate(String(s.assigned_on).slice(0, 10))) : '') + '</span>' + subj + '</div>' + act + '</article>';
+  }
+  function sigAct(a, v) {
+    if (a === 'sigopen') { SGN.open = v; SGN.ok = ''; SGN.focus = 'signote:' + v; sigPaint(); return true; }
+    if (a === 'sigcancel') { if (SGN.busy) { return true; } SGN.open = ''; delete SGN.err[v]; SGN.focus = 'sigopen:' + v; sigPaint(); return true; }
+    if (a === 'sigsave') { sigSave(v); return true; }
+    return false;
+  }
+  function sigInput(n) {
+    var nm = n.getAttribute('data-sig-note'); if (!nm) { return false; }
+    SGN.notes[nm] = n.value; var b = HOST.querySelector('[data-act="sigsave"][data-v="' + nm + '"]'); if (b) { b.disabled = !!SGN.busy || n.value.trim().length < 10; }
+    if (HOST.querySelector('[data-sig-note="' + nm + '"]') === n) { SGN.focus = null; }
+    return true;
+  }
+  function sigSave(nm) {
+    var txt = (SGN.notes[nm] || '').trim(), s = (SGN.list || []).filter(function (x) { return x.name === nm; })[0];
+    if (!s || SGN.busy || txt.length < 10) { return; }
+    SGN.busy = nm; delete SGN.err[nm]; sigPaint();
+    callP('ceo_signals', { action: 'done', name: nm, note: txt }).then(function () {
+      if (destroyed) { return; }
+      SGN.list = SGN.list.filter(function (x) { return x.name !== nm; }); SGN.busy = ''; SGN.open = ''; delete SGN.notes[nm]; SGN.done = SGN.done + 1;
+      SGN.ok = L('Marked as actioned. The CEO can see your note:') + ' ' + s.title; sigPaint(); var h = $('#ms-sig-t'); if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
+    }, function (e) { if (destroyed) { return; } SGN.busy = ''; SGN.err[nm] = (e && e.message) || 'failed'; SGN.focus = 'signote:' + nm; sigPaint(); });
+  }
 
   /* ==== DMS kit v1 · generated from tools/erp/kit/dms-kit.js by build_kit.py — edit the kit, not this copy ==== */
   /* Shared runtime for DM dashboards on the standard (toolbar, period, filters, tabs, tables, drill-downs, charts,

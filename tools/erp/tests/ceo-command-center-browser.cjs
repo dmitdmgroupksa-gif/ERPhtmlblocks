@@ -32,8 +32,17 @@ function SIGNALS(action) {
     S('s1', 'Risk', 'customer_payment_risk', 'finance', 92, 'Gulf Steel: SAR 1.2M overdue'), Object.assign(S('s2', 'Risk', 'stockout', 'operations', 70, 'Pipe 60: 3 days of stock left'), { assignments: [{ to: 'Ali Hassan', user: 'ali@example.com', on: '2026-11-29 09:15', by: 'ceo@example.com', note: 'Check with the warehouse' }] }),
     S('s3', 'Opportunity', 'dormant_customer', 'sales', 66, 'Najd Builders: no order for 120 days'), S('s4', 'Anomaly', 'duplicate_bill', 'finance', 88, 'Supplier bill entered twice'),
     S('s5', 'Recommendation', 'collection_calls', 'finance', 80, 'Collection calls this week'), S('s6', 'Recommendation', 'supplier_price_gap', 'procurement', 40, 'Pipe bought above best price'),
-    S('s7', 'Risk', 'supplier_delay', 'procurement', 50, 'Old handled risk', 'Actioned'), S('s8', 'Financial Comment', 'fin_dso_up', 'finance', 100, 'BSS: customers take 102 days to pay')] };
+    Object.assign(S('s7', 'Risk', 'supplier_delay', 'procurement', 50, 'Old handled risk', 'Actioned'), { status_by: 'ahmed@example.com', status_by_name: 'Ahmed Hadid', status_on: '2026-12-01 10:30:00', status_note: 'Called the supplier; the PO ships Sunday.',
+      assignments: [{ type: 'assign', auto: 1, to: 'Ahmed Hadid', user: 'ahmed@example.com', on: '2026-11-30 06:00', by: 'ceo@example.com', note: '' }] }), S('s8', 'Financial Comment', 'fin_dso_up', 'finance', 100, 'BSS: customers take 102 days to pay')] };
 }
+/* synthetic ceo_signals auto_rules payload: signal types, who gets them, active employees (BDMs flagged) */
+const AUTO = () => ({ can_edit: 1, people: [{ user: 'ahmed@example.com', name: 'Ahmed Hadid', designation: 'Business Development Manager', department: 'BMD', bdm: 1 },
+  { user: 'zuber@example.com', name: 'Zuber Jafrullah', designation: 'BDM - Rental Division', department: 'SRD', bdm: 1 }, { user: 'sara@example.com', name: 'Sara Omar', designation: 'Sales Manager', department: 'Sales', bdm: 0 }],
+  types: [{ rule: 'customer_payment_risk', label: 'Customer overdue (payment risk)', kind: 'Risk', department: 'finance', open: 3, users: [] },
+    { rule: 'stockout', label: 'Item about to run out of stock', kind: 'Risk', department: 'operations', open: 1, users: ['sara@example.com'] },
+    { rule: 'dormant_customer', label: 'Customer with no recent order', kind: 'Opportunity', department: 'sales', open: 2, users: [] },
+    { rule: 'quote_to_chase', label: 'Quotation about to expire', kind: 'Opportunity', department: 'sales', open: 4, users: [] },
+    { rule: 'fin_dso_up', label: 'Customers taking longer to pay', kind: 'Financial Comment', department: 'finance', open: 1, users: [] }] });
 /* synthetic ceo_finance payload (shape of the live script): amounts in SAR, [comparison, reporting] */
 function FINANCE(q) {
   const range = q.get('period') === 'range';
@@ -90,7 +99,15 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
       log.push(['v1', m, q.get('level'), q.get('mode'), q.get('company'), q.get('location'), q.get('record_page')]); const msg = V1(m, q); r.fulfill({ status: msg ? 200 : 417, contentType: 'application/json', body: JSON.stringify(msg ? { message: msg } : { exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: 'CEO dashboard access required.' })]) }) }); });
     await page.route('**/api/method/ceo_signals', r => { const q = new URLSearchParams(r.request().postData()); log.push(['signals', q.get('action'), q.get('name'), q.get('status')]);
       if (opts.signalsFail) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ exc_type: 'PermissionError', _server_messages: JSON.stringify([JSON.stringify({ message: "CEO signals are restricted to the CEO's team." })]) }) });
-      r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: q.get('action') === 'set_status' ? { name: q.get('name'), status: q.get('status') } : SIGNALS(q.get('action')) }) }); });
+      const a = q.get('action'); page.auto = page.auto || AUTO();
+      if (a === 'set_auto') {
+        if (page.autoFail) return r.fulfill({ status: 417, contentType: 'application/json', body: JSON.stringify({ exc_type: 'ValidationError', _server_messages: JSON.stringify([JSON.stringify({ message: page.autoFail })]) }) });
+        const rules = q.get('rules').split(','), users = JSON.parse(q.get('users')); log.push(['set_auto', q.get('rules'), users]);
+        page.auto.types.forEach(x => { if (rules.includes(x.rule)) x.users = users; });
+        return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: Object.assign(JSON.parse(JSON.stringify(page.auto)), { assigned: users.length ? page.auto.types.filter(x => rules.includes(x.rule)).reduce((n, x) => n + x.open * users.length, 0) : 0, errors: {} }) }) });
+      }
+      if (a === 'auto_rules') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: Object.assign(page.auto, { can_edit: opts.roles && opts.roles.includes('CEO') ? 1 : 0 }) }) });
+      r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ message: a === 'set_status' ? { name: q.get('name'), status: q.get('status') } : SIGNALS(a) }) }); });
     /* Durar Messenger relay and the panel's upload URL (assigning a signal) */
     await page.route('**/api/method/durar_messenger', r => { const q = new URLSearchParams(r.request().postData()), op = q.get('operation'), data = JSON.parse(q.get('data') || '{}'), tok = r.request().headers()['x-frappe-csrf-token']; log.push(['msgr', op, data, tok]);
       /* signed in again in another tab: Frappe refuses the page's old CSRF token (page.csrf = the token the session now expects) */
@@ -323,7 +340,7 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     let tx = await g.$('.cc-view').innerText();
     assert.doesNotMatch(tx, /Reports & Dashboards/); assert.match(tx, /Financial Comments[\s\S]*Predictive Alerts[\s\S]*Risks\s*2[\s\S]*Opportunities\s*1[\s\S]*Anomalies\s*1[\s\S]*Recommendations[\s\S]*Action suggestions\s*1[\s\S]*Cost optimisation\s*1/);
     assert.equal(await g.$('.cc-sig').count(), 7); assert.match(tx, /1 rules could not run: slow_stock/); ok('signals: pillars with counts, 7 open signals, failed rule named');
-    assert.match(tx, /^Financial Comments\s*Profitability\s*0\s*Growth\s*0\s*Cash & balance sheet\s*1/); assert.equal(await g.$('.cc-pillar').count(), 3); assert.match(tx, /Financial comments\s*1/);
+    assert.match(tx, /^Signals 7\s*Auto-assign\s*Financial Comments\s*Profitability\s*0\s*Growth\s*0\s*Cash & balance sheet\s*1/); assert.equal(await g.$('.cc-pillar').count(), 3); assert.match(tx, /Financial comments\s*1/);
     await g.$('.cc-pillar-r[data-sig-kind="Financial Comment"]').first().click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 1); assert.equal(await g.$('.cc-sig.k-financial-comment').count(), 1);
     assert.match(await g.$('.cc-sig').first().innerText(), /FINANCIAL COMMENT[\s\S]*BSS: customers take 102 days to pay/i); assert.equal(await g.$('.cc-sig [data-sig-assign=s8]').count(), 1); assert.equal(await g.$('.cc-sig [data-sig-justify=s8]').count(), 1);
     await g.$('.cc-chips [data-sig-kind=""]').click(); await g.idle(); ok('Financial Comments: first card, in place of Reports & Dashboards; own chip and colour, Assign and Justify');
@@ -426,12 +443,53 @@ const INSIGHTS = { meta: { asof: '2026-11-17', month_from: '2026-11-01', prev_mo
     await g.$('[data-sig-assign=s2]').click(); await g.page.waitForTimeout(200); await g.page.keyboard.press('Escape'); await g.page.waitForTimeout(100); assert.equal(await g.$('.sa-modal').count(), 0); ok('Escape closes the popup without sending');
     assert.ok(await g.noOverflow()); await shot(g.page, 'signals-1440'); assert.deepEqual(g.errors, []); await g.ctx.close();
     const v = await open({ width: 390, height: 900 }, { roles: ['CEO Command Center Viewer'] }); await v.idle(); await v.$('.cc-tabs [data-tab=signals]').click(); await v.idle();
-    assert.equal(await v.$('[data-sig-set]').count(), 0); assert.equal(await v.$('[data-sig-assign]').count(), 0); assert.ok(await v.noOverflow()); await shot(v.page, 'signals-390'); await v.ctx.close(); ok('viewer: read-only signals (no status buttons), no overflow at 390px');
+    assert.equal(await v.$('[data-sig-set]').count(), 0); assert.equal(await v.$('[data-sig-assign]').count(), 0); assert.equal(await v.$('[data-sig-view]').count(), 0); assert.ok(await v.noOverflow()); await shot(v.page, 'signals-390'); await v.ctx.close(); ok('viewer: read-only signals (no status buttons), no overflow at 390px');
     const e = await open({ width: 1440, height: 900 }, { roles: ['System Manager'] }); e.page.msgrFail = 'directory'; await e.idle(); await e.$('.cc-tabs [data-tab=signals]').click(); await e.idle();
     await e.$('[data-sig-assign]').first().click(); await e.$('.sa-modal [role=alert]').waitFor();
     assert.match(await e.$('.sa-modal [role=alert]').innerText(), /signed in as ceo@example\.com, which is not linked to an active Employee[\s\S]*info@dmgroupksa\.com/); await e.ctx.close(); ok('signed in without an Employee record: the popup says which account and what to do');
     const f = await open({ width: 1440, height: 900 }, { signalsFail: true }); await f.idle(); await f.$('.cc-tabs [data-tab=signals]').click(); await f.page.waitForTimeout(1500);
     assert.match(await f.$('.cc-state').first().innerText(), /restricted to the CEO's team/); await f.ctx.close(); ok('signals refused: the server message is shown');
+  }
+  /* Auto-assign page (Signals tab): which employees each type of signal goes to; the assignee's Actioned note on the card */
+  {
+    const g = await open({ width: 1440, height: 1000 }, { roles: ['CEO'] }); await g.idle(); await g.$('.cc-tabs [data-tab=signals]').click(); await g.idle();
+    assert.deepEqual(await g.$('[data-sig-view]').evaluateAll(b => b.map(x => x.textContent)), ['Signals 7', 'Auto-assign']);
+    await g.$('[data-sig-handled]').click(); await g.idle(); const done = g.$('.cc-sig').filter({ hasText: 'Old handled risk' });
+    assert.match(await done.innerText(), /Auto-assigned to Ahmed Hadid · 2026-11-30 06:00[\s\S]*Actioned by Ahmed Hadid · 2026-12-01 10:30 — “?Called the supplier; the PO ships Sunday\.”?/);
+    await shot(g.page, 'signals-actioned-note-1440', false); await g.$('[data-sig-handled]').click(); await g.idle(); ok('card: "Auto-assigned to" and the assignee\'s Actioned note with name and time');
+    await g.$('[data-sig-view=auto]').click(); await g.$('.aa-groups').waitFor(); assert.ok(g.log.some(x => x[0] === 'signals' && x[1] === 'auto_rules'));
+    let tx = await g.$('.cc-view').innerText();
+    assert.match(tx, /1 \/ 5 types assigned · Business Development Managers: Ahmed Hadid, Zuber Jafrullah/); assert.deepEqual(await g.$('.aa-group h3').evaluateAll(h => h.map(x => x.textContent)), ['Risks 1/2', 'Opportunities 0/2', 'Financial comments 0/1']);
+    assert.match(await g.$('.aa-row').filter({ hasText: 'Item about to run out' }).innerText(), /Operations · 1 open now\s*Sara Omar\s*Change/); assert.equal(await g.$('.aa-row button.primary').count(), 4);
+    await shot(g.page, 'auto-assign-1440'); ok('Auto-assign page: types grouped by kind, who gets each, open signals now, BDMs named');
+    /* one type to every BDM */
+    await g.$('[data-aa-pick="rule:dormant_customer"]').click(); await g.$('.aa-modal').waitFor();
+    assert.match(await g.$('.aa-modal h3').innerText(), /Auto-assign: Customer with no recent order/); assert.deepEqual(await g.$('.aa-people .sa-p b').evaluateAll(b => b.map(x => x.textContent)), ['Ahmed Hadid BDM', 'Zuber Jafrullah BDM', 'Sara Omar']);
+    assert.ok(await g.$('[data-aa-save]').isDisabled()); await g.$('[data-aa-bdm]').click(); assert.deepEqual(await g.$('.aa-modal .sa-chip').evaluateAll(b => b.map(x => x.textContent.replace('×', ''))), ['Ahmed Hadid', 'Zuber Jafrullah']);
+    await g.$('[data-aa-q]').fill('rental'); assert.equal(await g.$('.aa-people .sa-p:not([hidden])').count(), 1); await g.$('[data-aa-q]').fill('');
+    await shot(g.page, 'auto-assign-picker-1440', false); const L0 = g.log.length;
+    await g.$('[data-aa-save]').click(); await g.$('.aa-msg').waitFor(); assert.equal(await g.$('.aa-modal').count(), 0);
+    assert.deepEqual(g.log.find(x => x[0] === 'set_auto'), ['set_auto', 'dormant_customer', ['ahmed@example.com', 'zuber@example.com']]);
+    assert.match(await g.$('.aa-msg').innerText(), /Saved\. 4 open signals assigned now\./); assert.match(await g.$('.aa-row').filter({ hasText: 'Customer with no recent order' }).innerText(), /Ahmed Hadid\s*Zuber Jafrullah\s*Change/);
+    await g.page.waitForTimeout(150); assert.ok(g.log.slice(L0).some(x => x[0] === 'signals' && x[1] === 'list')); ok('one type to all BDMs: search, chips, Save stores it and assigns the open signals; the signal list is reloaded');
+    /* a whole kind at once: the current choices differ, so it starts empty and says so */
+    await g.$('[data-aa-pick="kind:Opportunity"]').click(); await g.$('.aa-modal').waitFor();
+    assert.match(await g.$('.aa-modal').innerText(), /Opportunities \(2 types\)[\s\S]*6 open now[\s\S]*differs between these types/); assert.equal(await g.$('.aa-modal .sa-chip').count(), 0);
+    await g.$('.aa-people [data-aa-user="sara@example.com"]').click(); await g.$('[data-aa-save]').click(); await g.$('.aa-msg').waitFor();
+    assert.deepEqual(g.log.filter(x => x[0] === 'set_auto').pop(), ['set_auto', 'dormant_customer,quote_to_chase', ['sara@example.com']]); assert.match(await g.$('.cc-view').innerText(), /Opportunities 2\/2/); ok('a whole kind: one choice for every type in it');
+    /* stop auto-assigning a type; Escape closes the picker without saving */
+    await g.$('[data-aa-pick="rule:stockout"]').click(); await g.$('.aa-modal').waitFor(); assert.equal(await g.$('.aa-modal .sa-chip').count(), 1);
+    await g.page.keyboard.press('Escape'); await g.page.waitForTimeout(100); assert.equal(await g.$('.aa-modal').count(), 0);
+    assert.equal(await g.page.evaluate(() => document.querySelector('#t').shadowRoot.activeElement.dataset.fk), 'aa:rule:stockout');
+    await g.$('[data-aa-pick="rule:stockout"]').click(); await g.$('[data-aa-clear]').click(); await g.$('.aa-msg').waitFor();
+    assert.deepEqual(g.log.filter(x => x[0] === 'set_auto').pop(), ['set_auto', 'stockout', []]); assert.match(await g.$('.aa-row').filter({ hasText: 'Item about to run out' }).innerText(), /Not assigned\s*Assign/); ok('Stop auto-assigning clears a type; Escape closes without saving and focus returns');
+    g.page.autoFail = 'Not an active employee with an ERP user: x'; await g.$('[data-aa-pick="rule:fin_dso_up"]').click(); await g.$('.aa-people [data-aa-user="sara@example.com"]').click(); await g.$('[data-aa-save]').click();
+    await g.$('.aa-modal [role=alert]').waitFor(); assert.match(await g.$('.aa-modal [role=alert]').innerText(), /Could not save: Not an active employee/); g.page.autoFail = null; await g.page.keyboard.press('Escape'); ok('a refused save keeps the picker open with the reason');
+    await g.$('[data-sig-view=list]').click(); await g.idle(); assert.equal(await g.$('.cc-sig').count(), 7); assert.ok(await g.noOverflow()); assert.deepEqual(g.errors, []); await g.ctx.close();
+    const m = await open({ width: 390, height: 900 }, { roles: ['CEO'] }); await m.idle(); await m.$('.cc-tabs [data-tab=signals]').click(); await m.idle(); await m.$('[data-sig-view=auto]').click(); await m.$('.aa-groups').waitFor();
+    assert.ok(await m.noOverflow()); await shot(m.page, 'auto-assign-390'); await m.$('[data-aa-pick="rule:dormant_customer"]').click(); await m.$('.aa-modal').waitFor(); assert.ok(await m.noOverflow()); await shot(m.page, 'auto-assign-picker-390', false); await m.ctx.close();
+    const fm = await open({ width: 1440, height: 900 }, { roles: ['Finance Manager'] }); await fm.idle(); await fm.$('.cc-tabs [data-tab=signals]').click(); await fm.idle();
+    assert.equal(await fm.$('[data-sig-view]').count(), 0); assert.ok(await fm.$('[data-sig-set]').count() > 0); await fm.ctx.close(); ok('390px: page and picker fit; Finance Manager keeps status buttons but has no Auto-assign page');
   }
   /* Finance Dashboard tab (CEO): monthly dashboard, then the same for a year / quarter / last 6 months / custom range */
   {
