@@ -1,0 +1,120 @@
+{
+ "doctype": "DocType",
+ "name": "Fleet Tracking Settings",
+ "module": "Custom",
+ "custom": 1,
+ "istable": 0,
+ "issingle": 1,
+ "track_changes": 0,
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1"
+  },
+  {
+   "fieldname": "work_start",
+   "fieldtype": "Time",
+   "label": "Work Start",
+   "default": "07:00:00"
+  },
+  {
+   "fieldname": "work_end",
+   "fieldtype": "Time",
+   "label": "Work End",
+   "default": "18:00:00"
+  },
+  {
+   "fieldname": "idle_minutes",
+   "fieldtype": "Int",
+   "label": "Idle Minutes",
+   "default": "10"
+  },
+  {
+   "fieldname": "off_minutes",
+   "fieldtype": "Int",
+   "label": "Engine off minutes",
+   "default": "30"
+  },
+  {
+   "fieldname": "silent_minutes",
+   "fieldtype": "Int",
+   "label": "Tracker silent minutes",
+   "default": "45"
+  },
+  {
+   "fieldname": "overspeed_kmh",
+   "fieldtype": "Int",
+   "label": "Overspeed km/h",
+   "default": "120"
+  },
+  {
+   "fieldname": "drive_km",
+   "fieldtype": "Float",
+   "label": "Drive threshold km",
+   "default": "1"
+  },
+  {
+   "fieldname": "place_radius_m",
+   "fieldtype": "Int",
+   "label": "Default place radius (m)",
+   "default": "150"
+  },
+  {
+   "fieldname": "retention_days",
+   "fieldtype": "Int",
+   "label": "Retention Days",
+   "default": "180"
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Small Text",
+   "label": "Alert recipients (one user per line)",
+   "default": "dispatch@dmgroupksa.com"
+  },
+  {
+   "fieldname": "sender_user",
+   "fieldtype": "Data",
+   "label": "Alert sender user",
+   "default": "fleet-alerts@dmgroupksa.com"
+  },
+  {
+   "fieldname": "last_creation",
+   "fieldtype": "Datetime",
+   "label": "Read cursor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_purge",
+   "fieldtype": "Date",
+   "label": "Last Purge",
+   "read_only": 1
+  },
+  {
+   "fieldname": "vehicle_rules",
+   "fieldtype": "Table",
+   "label": "Per-vehicle rules",
+   "options": "Fleet Vehicle Rule"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Fleet Monitor",
+   "read": 1,
+   "write": 1,
+   "create": 0,
+   "delete": 0,
+   "report": 1
+  }
+ ]
+}

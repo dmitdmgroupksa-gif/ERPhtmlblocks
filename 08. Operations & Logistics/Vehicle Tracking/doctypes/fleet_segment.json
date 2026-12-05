@@ -1,0 +1,127 @@
+{
+ "doctype": "DocType",
+ "name": "Fleet Segment",
+ "module": "Custom",
+ "custom": 1,
+ "istable": 0,
+ "issingle": 0,
+ "track_changes": 0,
+ "fields": [
+  {
+   "fieldname": "vehicle",
+   "fieldtype": "Link",
+   "label": "Vehicle",
+   "options": "Vehicle",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Driving\nIdle\nParked\nNo signal",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "start",
+   "fieldtype": "Datetime",
+   "label": "Start",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "end",
+   "fieldtype": "Datetime",
+   "label": "End"
+  },
+  {
+   "fieldname": "minutes",
+   "fieldtype": "Float",
+   "label": "Minutes"
+  },
+  {
+   "fieldname": "start_lat",
+   "fieldtype": "Float",
+   "label": "Start Lat",
+   "precision": "7"
+  },
+  {
+   "fieldname": "start_lng",
+   "fieldtype": "Float",
+   "label": "Start Lng",
+   "precision": "7"
+  },
+  {
+   "fieldname": "end_lat",
+   "fieldtype": "Float",
+   "label": "End Lat",
+   "precision": "7"
+  },
+  {
+   "fieldname": "end_lng",
+   "fieldtype": "Float",
+   "label": "End Lng",
+   "precision": "7"
+  },
+  {
+   "fieldname": "address",
+   "fieldtype": "Small Text",
+   "label": "Address"
+  },
+  {
+   "fieldname": "place",
+   "fieldtype": "Link",
+   "label": "Place",
+   "options": "Fleet Place"
+  },
+  {
+   "fieldname": "km",
+   "fieldtype": "Float",
+   "label": "Km"
+  },
+  {
+   "fieldname": "max_speed",
+   "fieldtype": "Float",
+   "label": "Max Speed"
+  },
+  {
+   "fieldname": "in_work_hours",
+   "fieldtype": "Check",
+   "label": "In Work Hours"
+  },
+  {
+   "fieldname": "overnight",
+   "fieldtype": "Check",
+   "label": "Overnight"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Fleet Monitor",
+   "read": 1,
+   "write": 0,
+   "create": 0,
+   "delete": 0,
+   "report": 1
+  }
+ ],
+ "autoname": "hash",
+ "sort_field": "start"
+}

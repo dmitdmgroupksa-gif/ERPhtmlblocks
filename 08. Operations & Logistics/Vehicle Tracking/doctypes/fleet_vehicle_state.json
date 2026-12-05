@@ -1,0 +1,89 @@
+{
+ "doctype": "DocType",
+ "name": "Fleet Vehicle State",
+ "module": "Custom",
+ "custom": 1,
+ "istable": 0,
+ "issingle": 0,
+ "track_changes": 0,
+ "fields": [
+  {
+   "fieldname": "vehicle",
+   "fieldtype": "Link",
+   "label": "Vehicle",
+   "options": "Vehicle",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "last_point_time",
+   "fieldtype": "Datetime",
+   "label": "Last Point Time",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "last_lat",
+   "fieldtype": "Float",
+   "label": "Last Lat",
+   "precision": "7"
+  },
+  {
+   "fieldname": "last_lng",
+   "fieldtype": "Float",
+   "label": "Last Lng",
+   "precision": "7"
+  },
+  {
+   "fieldname": "last_odometer",
+   "fieldtype": "Float",
+   "label": "Last Odometer"
+  },
+  {
+   "fieldname": "last_speed",
+   "fieldtype": "Float",
+   "label": "Last Speed"
+  },
+  {
+   "fieldname": "last_ignition",
+   "fieldtype": "Check",
+   "label": "Last Ignition"
+  },
+  {
+   "fieldname": "last_address",
+   "fieldtype": "Small Text",
+   "label": "Last Address"
+  },
+  {
+   "fieldname": "segment",
+   "fieldtype": "Link",
+   "label": "Open segment",
+   "options": "Fleet Segment"
+  },
+  {
+   "fieldname": "first_seen",
+   "fieldtype": "Datetime",
+   "label": "First Seen"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Fleet Monitor",
+   "read": 1,
+   "write": 0,
+   "create": 0,
+   "delete": 0,
+   "report": 1
+  }
+ ],
+ "autoname": "field:vehicle"
+}

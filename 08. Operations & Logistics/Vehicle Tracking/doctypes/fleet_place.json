@@ -1,0 +1,87 @@
+{
+ "doctype": "DocType",
+ "name": "Fleet Place",
+ "module": "Custom",
+ "custom": 1,
+ "istable": 0,
+ "issingle": 0,
+ "track_changes": 0,
+ "fields": [
+  {
+   "fieldname": "place_name",
+   "fieldtype": "Data",
+   "label": "Place Name",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "place_type",
+   "fieldtype": "Select",
+   "label": "Place Type",
+   "options": "Home\nOffice\nWarehouse\nSite\nOther",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Latitude",
+   "precision": "7",
+   "reqd": 1
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Longitude",
+   "precision": "7",
+   "reqd": 1
+  },
+  {
+   "fieldname": "radius_m",
+   "fieldtype": "Int",
+   "label": "Radius (m)",
+   "default": "150"
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Driver (for Home)",
+   "options": "Employee",
+   "mandatory_depends_on": "eval:doc.place_type=='Home'",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "active",
+   "fieldtype": "Check",
+   "label": "Active",
+   "default": "1"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1
+  },
+  {
+   "role": "Fleet Monitor",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 0,
+   "report": 1
+  }
+ ],
+ "autoname": "hash",
+ "title_field": "place_name"
+}
