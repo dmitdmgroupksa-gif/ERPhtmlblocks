@@ -377,9 +377,21 @@ def classify(err):
     return "unavailable", text[:240]
 
 
+# Sources that can put a row in the CEO panel (a decision or a critical item). Failures elsewhere are
+# listed in Source health but are not counted as "sources unavailable", because the panel does not show their rows.
+CEO_SOURCES = ["workflow", "credit_limits", "vacations", "facilities", "company_docs", "vehicle_issues", "vehicle_docs", "it_tickets"]
+
+
+def can_read(dt):
+    try:
+        return bool(frappe.has_permission(dt, "read"))
+    except Exception:
+        return True
+
+
 def run(src, dept, label, doctypes, fields_by_dt, fn):
     entry = {"key": src, "dept": dept, "label": label, "doctypes": doctypes, "state": "complete", "message": "",
-             "scope": "company" if company else "all", "retrieved": now_s, "rows": 0}
+             "scope": "company" if company else "all", "retrieved": now_s, "rows": 0, "ceo": 1 if src in CEO_SOURCES else 0}
     for dt in fields_by_dt:
         miss = missing_fields(dt, fields_by_dt[dt])
         if miss:
@@ -403,6 +415,16 @@ def run(src, dept, label, doctypes, fields_by_dt, fn):
         unpacked = classify(e)
         st = unpacked[0]
         msg = unpacked[1]
+        if st == "unavailable":
+            # frappe.PermissionError often has an empty message; check the role so it is reported as no access, not as a broken source.
+            denied = [d for d in doctypes if not can_read(d)]
+            if denied:
+                st = "restricted"
+                msg = "Your ERP role cannot read " + ", ".join(denied) + "."
+            elif not msg.strip():
+                # A bare frappe.PermissionError (raised by get_list when the role has no read access) has no text.
+                st = "restricted"
+                msg = "Your ERP role cannot read " + ", ".join(doctypes) + "."
         entry["state"] = st
         entry["message"] = msg
     entry["rows"] = len(ACTIONS) - before
@@ -426,6 +448,60 @@ def bundle_rows(rows, src, dt, dept, group, sev, title, reason, list_filters, ol
 
 # ----------------------------------------------------------------------------- 1. workflow decisions
 WF_STATE = {"decision_states": 0, "pending_states": 0, "workflows": 0}
+
+
+# The CEO panel shows the CEO's queue to every viewer (CEO, IT, delegated viewers): a document belongs to it when it waits at
+#  - a step the CEO role approves, or
+#  - the last approval step of a workflow held by the Final Approver role (the next state is approved / accepted / completed), or
+#  - a step named after the CEO ("Review With CEO", "Approval Pending With CEO"), whatever role the ERP puts on it,
+# plus On-Hold steps those roles resume. Other roles held by the viewer never widen it. Decision buttons appear only for
+# transitions the viewer's own roles allow; everyone else sees the item read-only.
+CEO_APPROVAL_ROLES = ["CEO"]
+CEO_FINAL_ROLES = ["Final Approver"]
+CEO_DECISION_ACTIONS = ["approve", "first approve", "final approval", "accept"]
+CEO_STAGE_CACHE = {}
+
+
+def is_done_state(state):
+    low = (state or "").lower()
+    for p in DONE_PREFIXES:
+        if low.startswith(p):
+            return True
+    return False
+
+
+def ceo_stage_transitions(workflow_name, state):
+    """All transitions out of `state` that make it a CEO step (see above), plus the other actions those roles have there."""
+    ck = workflow_name + "::" + (state or "")
+    if ck in CEO_STAGE_CACHE:
+        return CEO_STAGE_CACHE[ck]
+    rows = frappe.get_all("Workflow Transition", filters={"parenttype": "Workflow", "parent": workflow_name, "state": state},
+                          fields=["action", "next_state", "allowed", "allow_self_approval", "condition"], limit_page_length=100)
+    named = "ceo" in (state or "").lower()
+    roles = []
+    for t in rows:
+        a = (t.action or "").strip().lower()
+        if t.next_state == state or a in ["cancel", "submit"]:
+            continue
+        if t.allowed in CEO_APPROVAL_ROLES and (a in CEO_DECISION_ACTIONS or a == "resume"):
+            roles.append(t.allowed)
+        elif t.allowed in CEO_FINAL_ROLES and ((a in CEO_DECISION_ACTIONS and is_done_state(t.next_state)) or a == "resume"):
+            roles.append(t.allowed)
+        elif named and a in CEO_DECISION_ACTIONS:
+            roles.append(t.allowed)
+    out = [t for t in rows if t.allowed in roles and t.next_state != state and (t.action or "").strip().lower() not in ["cancel", "submit"]]
+    CEO_STAGE_CACHE[ck] = out
+    return out
+
+
+def ceo_stage_policy(workflow_name, state, owner):
+    """None when the step is not the CEO's; otherwise the viewer's own permitted actions there (possibly none: read-only)."""
+    transitions = ceo_stage_transitions(workflow_name, state)
+    if not transitions:
+        return None
+    mine = [t for t in transitions if t.allowed in user_roles and (owner != user or t.allow_self_approval)]
+    return {"mine": sorted(list(set(t.action for t in mine))), "others": sorted(list(set(t.allowed for t in transitions))),
+            "self_ok": True, "conditional": any(bool(t.condition) for t in mine)}
 
 
 def workflow_pending():
@@ -510,53 +586,32 @@ def src_workflows():
             problems.append(dt + " (" + st + ")")
             continue
         WF_STATE["pending_states"] = WF_STATE["pending_states"] + len(pending)
-        stalled = {}
         for r in rows:
-            p = pending.get(r.wf_state)
+            if not pending.get(r.wf_state):
+                continue
+            p = ceo_stage_policy(w["workflow"], r.wf_state, r.owner)
             if not p:
                 continue
             amt = frappe.utils.flt(r.get("wf_amount")) if amount_f else None
             cur = company_currency.get(r.get("company")) if (amount_f and has_co and dt not in WF_AMOUNT_NO_CURRENCY) else None
             title = (str(r.get("wf_title") or "")[:140] or r.name)
-            if p["mine"] and not (r.owner == user and not p["self_ok"]):
-                WF_STATE["decision_states"] = WF_STATE["decision_states"] + 1
-                acts = sorted(list(set(p["mine"])))
+            WF_STATE["decision_states"] = WF_STATE["decision_states"] + 1
+            acts = p["mine"]
+            if acts:
                 reason = "Waiting at '" + r.wf_state + "'. Your permitted actions: " + ", ".join(acts) + "."
                 if p["conditional"]:
                     reason = reason + " A transition condition applies; the ERP form makes the final check."
-                sev = "pending"
-                age = days_between(today, dstr(r.modified))
-                if age is not None and age > POLICY["stale_days"]:
-                    sev = "overdue"
-                act("workflow", dt, r.name, "decision", dept, "decision", sev, title, reason,
-                    owner=user_name(user), owner_basis="Your workflow role", due=None, due_basis="No due date; age since last change",
-                    amount=amt, currency=cur, amount_basis=(("Currency not recorded · " if dt in WF_AMOUNT_NO_CURRENCY else "Company currency · ") + amount_f) if amount_f else "",
-                    company_name=r.get("company"), status=r.wf_state, age_from=r.modified,
-                    extra={"actions": acts, "self_approval_blocked": 0})
-            elif p["others"]:
-                age = days_between(today, dstr(r.modified))
-                if age is not None and age > POLICY["stale_days"]:
-                    unpacked = owner_of(r)
-                    o = unpacked[0]
-                    ob = unpacked[1]
-                    roles = sorted(list(set(p["others"])))
-                    if not o:
-                        unpacked = " / ".join(roles[:2]) + " (role)", "Workflow role"
-                        o = unpacked[0]
-                        ob = unpacked[1]
-                    row = act("workflow", dt, r.name, "stalled_approval", dept, "followup", "pending", title,
-                              "Pending at '" + r.wf_state + "' for " + str(age) + " days without change. Next action belongs to: " + ", ".join(roles[:4]) + ".",
-                              owner=o, owner_basis=ob, due_basis="No due date; age since last change",
-                              amount=amt, currency=cur, amount_basis=(("Currency not recorded · " if dt in WF_AMOUNT_NO_CURRENCY else "Company currency · ") + amount_f) if amount_f else "",
-                              company_name=r.get("company"), status=r.wf_state, age_from=r.modified)
-                    stalled.setdefault(r.wf_state, []).append(row)
-        for st in stalled:
-            group_rows = stalled[st]
-            if len(group_rows) > POLICY["bundle_limit"]:
-                bundle_rows(group_rows, "workflow", dt, dept, "followup", "pending",
-                            str(len(group_rows)) + " " + dt + " documents stalled at '" + st + "'",
-                            "More than " + str(POLICY["stale_days"]) + " days without change. Open the filtered list to work through them.",
-                            [[sfield, "=", st], ["docstatus", "<", 2]])
+            else:
+                reason = "Waiting at '" + r.wf_state + "' for the CEO (" + ", ".join(p["others"][:3]) + ")."
+            sev = "pending"
+            age = days_between(today, dstr(r.modified))
+            if age is not None and age > POLICY["stale_days"]:
+                sev = "overdue"
+            act("workflow", dt, r.name, "decision", dept, "decision", sev, title, reason,
+                owner=user_name(user) if acts else "CEO", owner_basis="Your workflow role" if acts else "CEO step", due=None, due_basis="No due date; age since last change",
+                amount=amt, currency=cur, amount_basis=(("Currency not recorded · " if dt in WF_AMOUNT_NO_CURRENCY else "Company currency · ") + amount_f) if amount_f else "",
+                company_name=r.get("company"), status=r.wf_state, age_from=r.modified,
+                extra={"actions": acts, "self_approval_blocked": 0})
         if not complete:
             problems.append(dt + " (over 2,000 pending documents; list limited)")
     if problems:
@@ -712,10 +767,14 @@ def perf_sales():
             q_ordered = q_ordered + frappe.utils.cint(r.n)
     target_state = "not_configured"
     try:
-        tf = [["target_type", "=", "Overall"]]
-        if company:
-            tf.append(["company", "=", company])
-        trows = gl("CEO Sales Target", ["company", "target_year", "target_month", "sales_person", "target_amount", "currency"], tf, limit=2000)
+        # Sales Person > Targets: monthly target per brand (confirmed 3 Dec 2026), every month of its fiscal
+        # year; company = the salesperson's Employee company. Summed per company + month (= salesperson targets).
+        trows = frappe.db.sql("""select e.company as company, td.target_amount as target_amount, fy.year_start_date as ys,
+                fy.year_end_date as ye from `tabTarget Detail` td join `tabFiscal Year` fy on fy.name = td.fiscal_year
+            join `tabSales Person` s on s.name = td.parent join `tabEmployee` e on e.name = s.employee
+            where td.parenttype = 'Sales Person' and td.parentfield = 'targets' and ifnull(td.target_amount, 0) > 0
+              and fy.year_end_date >= %(f)s and fy.year_start_date <= %(t)s""" + (" and e.company = %(co)s" if company else ""),
+            {"f": p_from, "t": p_to, "co": company}, as_dict=True)
         if trows:
             target_state = "available"
             months = []
@@ -729,13 +788,9 @@ def perf_sales():
                     y = y + 1
             for t in trows:
                 for m in months:
-                    if frappe.utils.cint(t.target_year) == m[0] and str(t.target_month or "")[:2] == m[1]:
+                    if str(t.ys)[:7] <= str(m[0]) + "-" + m[1] <= str(t.ye)[:7]:
                         e = by_co.setdefault(t.company, {"company": t.company, "currency": company_currency.get(t.company)})
-                        if t.currency and t.currency != e["currency"]:
-                            e["target_currency_mismatch"] = 1
-                            continue
-                        key = "target_company" if not t.sales_person else "target_salespeople"
-                        e[key] = frappe.utils.flt(e.get(key)) + frappe.utils.flt(t.target_amount)
+                        e["target_salespeople"] = frappe.utils.flt(e.get("target_salespeople")) + frappe.utils.flt(t.target_amount)
     except Exception:
         target_state = "restricted"
     for k in by_co:
@@ -1612,7 +1667,8 @@ def build_approvals():
         pending = unpacked[2]
         mine = {}
         for st in pending:
-            if pending[st]["mine"]:
+            # Only the CEO's steps, whoever is viewing (see ceo_stage_transitions).
+            if ceo_stage_transitions(w["workflow"], st):
                 mine[st] = pending[st]
         if not mine:
             continue
@@ -1654,8 +1710,10 @@ def build_approvals():
         prime("Employee", ids["Employee"])
         prime("User", ids["User"])
         for r in rows:
-            p = mine.get(r.wf_state)
-            if not p or (r.owner == user and not p["self_ok"]):
+            if not mine.get(r.wf_state):
+                continue
+            p = ceo_stage_policy(w["workflow"], r.wf_state, r.owner)
+            if not p:
                 continue
             items.append(approval_item(dt, pr, r, p, mf))
     items.sort(key=lambda a: (TIER_RANK[a["priority"]], a["days_to_deadline"] if a["days_to_deadline"] is not None else 9999,
@@ -2000,7 +2058,7 @@ def execute(with_perf):
         out.append(a)
     # Unavailable/restricted sources become data-verification rows so they are never silent zeros.
     for s in SOURCES:
-        if s["state"] in ["restricted", "unavailable", "not_configured", "partial"] and s["key"] != "dmcc":
+        if s["state"] in ["restricted", "unavailable", "not_configured", "partial"] and s["key"] != "dmcc" and s.get("ceo"):
             out.append({"key": "source::" + s["key"], "source": s["key"], "doctype": ", ".join(s["doctypes"][:2]), "name": "", "type": "source_state",
                         "dept": s["dept"] if s["dept"] != "all" else "overview", "group": "verification", "severity": "verify",
                         "title": s["label"] + " — " + s["state"].replace("_", " "), "reason": s["message"] or "", "owner": "", "owner_basis": "unassigned", "unowned": 0,
@@ -2011,6 +2069,8 @@ def execute(with_perf):
                     "group": "verification", "severity": "verify", "title": c["label"], "reason": c["detail"], "owner": "", "owner_basis": "unassigned", "unowned": 0,
                     "due": "", "due_basis": "", "overdue_days": None, "age_days": None, "amount": None, "currency": None, "amount_basis": "",
                     "company": "", "status": "Data check", "list": c["list"], "bundle": c["count"] or 0, "extra": {"count": c["count"]}})
+    # CEO panel scope: the CEO's decisions and critical items. A failed approvals source stays visible so the queue is never silently empty.
+    out = [a for a in out if a["group"] == "decision" or a["severity"] == "critical" or (a["group"] == "verification" and a["source"] == "workflow")]
     out.sort(key=lambda a: (GROUP_RANK[a["group"]], SEV_RANK[a["severity"]], -(a["overdue_days"] or 0), a["due"] or "9999", -(a["age_days"] or 0)))
     return out
 
@@ -2120,7 +2180,7 @@ else:
         respond({"total": len(sel), "page": page, "page_size": size, "rows": page_of(sel, page, size)})
     else:
         UPCOMING.sort(key=lambda u: (u["date"], u["title"]))
-        payload = {"totals": total, "matrix": matrix, "upcoming": UPCOMING[:200], "upcoming_total": len(UPCOMING), "sources": SOURCES,
+        payload = {"totals": total, "matrix": matrix, "upcoming": [], "upcoming_total": 0, "sources": SOURCES,
                    "indicators": INDICATORS, "performance": PERFORMANCE, "workflow": WF_STATE}
         if action == "overview":
             top = {}

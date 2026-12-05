@@ -193,7 +193,7 @@
     'Court Cases': 'قضايا المحكمة',
     'Judgements and expected collections': 'الأحكام والتحصيلات المتوقعة',
     'Everything owed per customer across Taradhi cases · click a row for the full picture': 'كل ما يستحق على كل عميل عبر قضايا التراضي · انقر على صف لعرض التفاصيل',
-    'Export CSV': 'تصدير CSV',
+    'Export CSV': 'تصدير CSV', 'Export PDF': 'تصدير PDF',
     'Open list': 'فتح القائمة',
     'New': 'جديد',
 
@@ -1404,14 +1404,19 @@
     return phone ? '<a href="tel:' + esc(phone) + '">' + esc(phone) + '</a>' + (digits.length >= 8 ? ' · <a href="https://wa.me/' + digits + '" target="_blank" rel="noopener">' + esc(tr('WhatsApp')) + '</a>' : '') : '';
   }
 
-  // ERPNext's sticky navbar sits above the dashboard; start the drawer below it so its header is never hidden.
+  // ERPNext's sticky top bar and page title bar sit above the dashboard; start the drawer below both so its header is
+  // never hidden. ERP keeps a hidden page head for every page visited: only the visible one counts.
   function navOffset() {
     var off = 0;
     try {
-      var nb = document.querySelector('header.navbar') || document.querySelector('.navbar');
-      if (nb) { var r = nb.getBoundingClientRect(); if (r.height && r.bottom > 0) off = Math.min(Math.ceil(r.bottom), 140); }
+      ['.navbar', '.page-head'].forEach(function (s) {
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var r = e.getBoundingClientRect(); if (r.height && r.width && r.top <= off + 2 && r.bottom > off) { off = Math.ceil(r.bottom); }
+        });
+      });
     } catch (e) { /* ignore */ }
-    return off;
+    return Math.min(off, 220);
   }
 
   function reminderText(name, balance, judgement, expected) {
@@ -1542,6 +1547,39 @@
   /* ------------------------------------------------------------------
      9. ACTIONS
      ------------------------------------------------------------------ */
+  /* ==== DM PDF export v1 · same as the DMS kit exportPdf, for dashboards not built on the kit (tools/erp/kit/dm-pdf-standalone.js) ====
+     Tables print as a PDF on the DM Letter Head: the HTML is rendered by ERPNext (frappe.utils.print_format.report_to_pdf,
+     the route Desk reports use) and the browser saves the file. Replaces the CSV exports. */
+  function dmPdfExport(name, title, head, rows, o) {
+    o = o || {};
+    var W = window, F = W.frappe, LH = { name: '2026 DMG - NEW', img: '/files/WhatsApp Image 2026-08-20 at 3.32.18 PM.jpeg', foot: '/files/erp footer.jpeg' };
+    var e = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+    var abs = function (h) { return String(h || '').replace(/(src|href)=(["'])\/(?!\/)/g, '$1=$2' + W.location.origin + '/'); };
+    var lh = F && F.boot && F.boot.letter_heads && F.boot.letter_heads[o.letterHead || LH.name];
+    var top = abs(lh && lh.header ? lh.header : '<div style="text-align:center"><img src="' + encodeURI(LH.img) + '" style="max-width:100%"></div>');
+    var bottom = abs(String(lh && lh.footer ? lh.footer : '<div style="text-align:center"><img src="' + encodeURI(LH.foot) + '" style="max-width:100%"></div>').replace(/position\s*:\s*fixed;?/gi, ''));
+    var rtl = !!o.rtl, al = rtl ? 'right' : 'left', today = new Date().toISOString().slice(0, 10), max = 2000, cut = rows.slice(0, max);
+    var isNum = head.map(function (_, i) { var vals = cut.map(function (r) { return r[i]; }).filter(function (v) { return v !== '' && v != null; }); return vals.length > 0 && vals.every(function (v) { return typeof v === 'number' || /^-?[\d,]+(\.\d+)?$/.test(String(v)); }); });
+    var cell = function (v, n) { if (v == null) { return ''; } if (n && !isNaN(String(v).replace(/,/g, ''))) { return Number(String(v).replace(/,/g, '')).toLocaleString('en-US', { maximumFractionDigits: 2 }); } return String(v).replace(/\s+/g, ' ').trim(); };
+    var sub = [o.sub, cut.length + (rows.length > cut.length ? ' of ' + rows.length : '') + ' rows', 'Printed ' + today].filter(Boolean).join(' · ');
+    var html = '<!DOCTYPE html><html dir="' + (rtl ? 'rtl' : 'ltr') + '"><head><meta charset="utf-8"><style>body{font-family:Arial,"DejaVu Sans","Noto Naskh Arabic",sans-serif;font-size:10px;color:#1b2430;margin:0}' +
+      '.t{font-size:15px;font-weight:bold;margin:12px 0 2px;color:#0f2147}.s{color:#5b6678;margin:0 0 10px;font-size:9.5px}table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{page-break-inside:avoid}' +
+      'th{background:#0f2147;color:#fff;text-align:' + al + ';padding:5px 6px;font-size:9.5px}td{padding:4px 6px;border-bottom:1px solid #dde2ea;vertical-align:top;text-align:' + al + '}tbody tr:nth-child(even) td{background:#f4f6fa}.n{text-align:right;white-space:nowrap}.f{margin-top:16px}</style></head><body>' +
+      top + '<div class="t">' + e(title) + '</div><div class="s">' + e(sub) + '</div><table><thead><tr>' + head.map(function (h, i) { return '<th' + (isNum[i] ? ' class="n"' : '') + '>' + e(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      cut.map(function (r) { return '<tr>' + head.map(function (_, i) { return '<td' + (isNum[i] ? ' class="n"' : '') + '>' + e(cell(r[i], isNum[i])) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>' +
+      (o.note ? '<div class="s" style="margin-top:8px">' + e(o.note) + '</div>' : '') + (rows.length > cut.length ? '<div class="s">Only the first ' + max + ' rows are included. Narrow the filters to print the rest.</div>' : '') + '<div class="f">' + bottom + '</div></body></html>';
+    var done = function (msg, bad) { if (F && F.show_alert) { F.show_alert({ message: msg, indicator: bad ? 'red' : 'blue' }); } };
+    done(rtl ? 'جارٍ تجهيز ملف PDF…' : 'Preparing PDF…');
+    return fetch('/api/method/frappe.utils.print_format.report_to_pdf', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Frappe-CSRF-Token': (F && F.csrf_token) || '', 'Accept': 'application/pdf' },
+      body: 'html=' + encodeURIComponent(html) + '&orientation=' + (head.length > 6 ? 'Landscape' : 'Portrait') })
+      .then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.blob(); })
+      .then(function (b) {
+        var a = document.createElement('a'); a.href = URL.createObjectURL(b.type === 'application/pdf' ? b : new Blob([b], { type: 'application/pdf' }));
+        a.download = String(name || 'export').replace(/[^\w-]+/g, '_') + '_' + today + '.pdf'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      }, function () { done(rtl ? 'تعذر تصدير PDF.' : 'PDF export failed. Try again or narrow the list.', true); });
+  }
+  /* ==== end DM PDF export ==== */
   function exportCsv(key) {
     var rows = state.tables[key].filteredRows || [], head, body;
     if (key === 'customers') {
@@ -1552,13 +1590,8 @@
       head = cols.concat(['location', 'sales_person_resolved']);
       body = rows.map(function (r) { return cols.map(function (c) { return r[c]; }).concat([r._location, r._sales]); });
     }
-    var q = function (v) { v = v == null ? '' : String(v); return '"' + v.replace(/"/g, '""') + '"'; };
-    var csv = '﻿' + head.map(q).join(',') + '\n' + body.map(function (row) { return row.map(q).join(','); }).join('\n');
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    a.download = (key === 'customers' ? 'taradhi_customers' : DT[key].replace(/\s+/g, '_').toLowerCase()) + '_' + TODAY + '.csv';
-    document.body.appendChild(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    var nice = function (h) { return String(h).replace(/^_+/, '').replace(/_/g, ' ').replace(/^./, function (s) { return s.toUpperCase(); }); };
+    dmPdfExport(key === 'customers' ? 'taradhi_customers' : DT[key].replace(/\s+/g, '_').toLowerCase(), key === 'customers' ? 'Taradhi customers' : DT[key], head.map(nice), body, { rtl: document.documentElement.dir === 'rtl', sub: 'Taradhi / Legal Dashboard' });
   }
 
   function copyText(text, msg) {
@@ -1635,7 +1668,7 @@
     $('#btnRefresh').innerHTML = icon('refresh', true) + '<span>' + esc(tr('Refresh')) + '</span>';
     $('#btnCopy').innerHTML = icon('copy', true) + '<span>' + esc(tr('Copy summary')) + '</span>';
     $('#btnCopy').title = tr('Copy management summary');
-    $$('[data-action="export"]').forEach(function (b) { b.innerHTML = icon('download', true) + ' ' + esc(tr('Export CSV')); });
+    $$('[data-action="export"]').forEach(function (b) { b.innerHTML = icon('download', true) + ' ' + esc(tr('Export PDF')); });
     $$('[data-action="list"]').forEach(function (b) { b.innerHTML = icon('list', true) + ' ' + esc(tr('Open list')); });
     $$('[data-action="new"]').forEach(function (b) { b.innerHTML = icon('plus', true) + ' ' + esc(tr('New')); });
     var lb = $('#btnLang');
@@ -1709,7 +1742,7 @@
       if (!e.target.closest('#drp')) { var pop = $('#drPop'); if (pop && !pop.hidden) pop.hidden = true; }
 
       if (e.target.closest('#btnLang')) return toggleLang();
-      if (e.target.closest('#drToggle')) { var p = $('#drPop'); p.hidden = !p.hidden; return; }
+      if (e.target.closest('#drToggle')) { var p = $('#drPop'); p.hidden = !p.hidden; if (!p.hidden) { try { p.scrollIntoView({ block: 'nearest' }); } catch (x) { /* ignore */ } } return; }
       if ((t = e.target.closest('[data-preset]'))) { var rg = presetRange(t.dataset.preset); return setDateRange(rg[0], rg[1], t.dataset.preset); }
       if (e.target.closest('[data-drapply]')) { var f = $('#drFrom').value, to = $('#drTo').value; if (f && to && f > to) { var tmp = f; f = to; to = tmp; } return setDateRange(f, to, (f || to) ? 'custom' : 'all'); }
       if (e.target.closest('#btnReset')) { state.filters = Object.assign({}, DEFAULT_FILTERS); $('#fSearch').value = ''; return applyFilters(); }
@@ -1814,3 +1847,28 @@
   applyLang();
   load();
 })();
+
+/* ERP's sticky top bar and page title bar stay above anything this block draws (the Workspace editor is its own layer,
+   z-index 1), so dialogs and drawers start below them: --erp-top on the block holds their bottom edge (0 outside ERP). */
+;(function (r) {
+  var el = r && r.host, raf = 0;
+  if (!el || !el.style) { return; }
+  function sync() {
+    raf = 0;
+    if (!el.isConnected) { window.removeEventListener('scroll', q, true); window.removeEventListener('resize', q); r.removeEventListener('click', sync, true); return; }
+    var top = 0;
+    try {
+      ['.navbar', '.page-head'].forEach(function (s) {
+        /* ERP keeps a hidden page head for every page visited: only the visible one counts */
+        Array.prototype.forEach.call(document.querySelectorAll(s), function (e) {
+          var ps = getComputedStyle(e).position; if (ps !== 'sticky' && ps !== 'fixed') { return; }
+          var b = e.getBoundingClientRect(); if (b.height && b.width && b.top <= top + 2 && b.bottom > top) { top = b.bottom; }
+        });
+      });
+    } catch (e) { /* not in Desk */ }
+    el.style.setProperty('--erp-top', Math.round(top) + 'px');
+  }
+  function q() { if (!raf) { raf = requestAnimationFrame(sync); } }
+  /* measured again on every click inside the block (ERP may draw its title bar after this script runs) */
+  sync(); window.addEventListener('scroll', q, true); window.addEventListener('resize', q); r.addEventListener('click', sync, true);
+})(typeof root_element !== 'undefined' ? root_element : null);

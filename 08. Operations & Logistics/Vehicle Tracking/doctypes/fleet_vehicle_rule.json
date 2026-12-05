@@ -1,0 +1,38 @@
+{
+ "doctype": "DocType",
+ "name": "Fleet Vehicle Rule",
+ "module": "Custom",
+ "custom": 1,
+ "istable": 1,
+ "issingle": 0,
+ "track_changes": 0,
+ "fields": [
+  {
+   "fieldname": "vehicle",
+   "fieldtype": "Link",
+   "label": "Vehicle",
+   "options": "Vehicle",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "work_start",
+   "fieldtype": "Time",
+   "label": "Work Start",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "work_end",
+   "fieldtype": "Time",
+   "label": "Work End",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "exempt_out_of_duty",
+   "fieldtype": "Check",
+   "label": "Exempt from out-of-duty",
+   "in_list_view": 1
+  }
+ ],
+ "permissions": []
+}

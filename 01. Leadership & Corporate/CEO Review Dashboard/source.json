@@ -1,0 +1,5 @@
+{
+ "name": "CEO Review Dashboard",
+ "doctype": "Custom HTML Block",
+ "note": "Created 29 Nov 2026 in the repo only (not yet in ERP): pick a Quotation, Sales Order or Purchase Order and read it in full."
+}

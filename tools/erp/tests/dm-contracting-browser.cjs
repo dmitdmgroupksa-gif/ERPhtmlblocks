@@ -6,7 +6,8 @@
    - tasks: T1 PRJ-1 overdue, T2 PRJ-2 due in 5 days, T3 / T4 completed;
    - PO-1 line for PRJ-2 past its required date, nothing received; MR-1 line for PRJ-1 past date, nothing ordered;
    - one open Issue on PRJ-2 and one pending Asset Repair;
-   - manpower: E1 via Project User (present today), E2 via a ToDo on T1 (absent today), E3 via a draft Timesheet.
+   - manpower: E1 via Project User (present today), E2 via a ToDo on T1 (absent today), E3 via a draft Timesheet on the completed PRJ-3
+     (assigned, but not on an active project).
    Projects requiring attention = PRJ-1 (delayed, over budget, overdue task) + PRJ-2 (late PO line) = 2.
    Pending = delayed project 1 + overdue task 1 + late PO / MR lines 2 + task due within 14 days 1 + issue / repair 2 = 7. */
 const { run, TODAY, add } = require('./dms-harness.cjs');
@@ -24,7 +25,7 @@ function build() {
     ToDo: [{ name: 'TD1', reference_type: 'Task', reference_name: 'T1', allocated_to: 'u2@dm.test', status: 'Open' }],
     Employee: [{ name: 'E1', employee_name: 'Ali Hassan', designation: 'Site Engineer', department: 'Projects - DMCC', branch: 'Riyadh', user_id: 'u1@dm.test', status: 'Active' }, { name: 'E2', employee_name: 'Omar Saleh', designation: 'Foreman', department: 'Projects - DMCC', branch: 'Riyadh', user_id: 'u2@dm.test', status: 'Active' }, { name: 'E3', employee_name: 'Raj Patel', designation: 'Technician', department: 'Projects - DMCC', branch: 'Jeddah', user_id: null, status: 'Active' }],
     Attendance: [{ name: 'ATT1', employee: 'E1', employee_name: 'Ali Hassan', status: 'Present', shift: 'Day', working_hours: 8, attendance_date: TODAY, docstatus: 1, department: 'Projects - DMCC' }, { name: 'ATT2', employee: 'E2', employee_name: 'Omar Saleh', status: 'Absent', shift: 'Day', working_hours: 0, attendance_date: TODAY, docstatus: 1, department: 'Projects - DMCC' }],
-    Timesheet: [{ name: 'TS-1', employee: 'E3', employee_name: 'Raj Patel', parent_project: 'PRJ-2', start_date: d(-2), end_date: d(-1), total_hours: 9, status: 'Draft', docstatus: 0, modified: d(-1) }],
+    Timesheet: [{ name: 'TS-1', employee: 'E3', employee_name: 'Raj Patel', parent_project: 'PRJ-3', start_date: d(-2), end_date: d(-1), total_hours: 9, status: 'Draft', docstatus: 0, modified: d(-1) }],
     'Purchase Order': [{ name: 'PO-1', status: 'To Receive and Bill', transaction_date: d(-20), supplier: 'Steel Co', docstatus: 1 }],
     'Purchase Order Item': [{ name: 'POI1', parent: 'PO-1', parenttype: 'Purchase Order', item_code: 'STL-10', item_name: 'Steel bar', qty: 10, received_qty: 0, billed_amt: 0, amount: 5000, uom: 'Ton', warehouse: 'Site Store - DMCC', project: 'PRJ-2', schedule_date: d(-2), docstatus: 1 }],
     'Material Request': [{ name: 'MR-1', status: 'Pending', transaction_date: d(-10), material_request_type: 'Purchase', docstatus: 1 }],
@@ -50,7 +51,7 @@ run({
     await t.$('[data-ref="content"] .dms-kpis').first().locator('.dms-kpi').nth(4).click(); await t.idle();
     H.assert.match(await content(t), /Delayed Projects[\s\S]*PRJ-1/); H.assert.equal(await rowsIn(t, 'dc_pk_delay'), 1); H.ok('a KPI opens its list in place (v1 drill)');
     await t.$('[data-act="dcback"]').click(); await t.idle();
-    await t.$('[data-act="tab"][data-v="mp"]').click(); await t.idle(); H.assert.deepEqual((await kpiN(t, 0)).slice(0, 6), ['3', '2', '1', '1', '0', '1']); H.ok('manpower: 3 assigned (project user, ToDo, timesheet), 2 on active projects, 1 present, 1 absent, 0 on leave, 1 draft timesheet');
+    await t.$('[data-act="tab"][data-v="mp"]').click(); await t.idle(); H.assert.deepEqual((await kpiN(t, 0)).slice(0, 6), ['3', '2', '1', '1', '0', '1']); H.ok('manpower: 3 assigned (project user, ToDo, timesheet), 2 on active projects (E3 only on completed PRJ-3), 1 present, 1 absent, 0 on leave, 1 draft timesheet');
     await t.$('[data-act="tab"][data-v="mt"]').click(); await t.idle(); H.assert.deepEqual((await kpiN(t, 0)).slice(0, 3), ['1', '1', '1']); H.ok('materials: 1 pending MR, 1 pending PO, 1 PO line to receive');
     await t.$('[data-act="tab"][data-v="fi"]').click(); await t.idle(); H.assert.deepEqual((await kpiN(t, 0)).slice(0, 3), ['100,000.00', '110,000.00', '110.0%']); H.ok('finance: budget, actual (costing + purchase + material) and utilisation for budgeted projects');
     await t.$('[data-act="tab"][data-v="dl"]').click(); await t.idle(); H.assert.equal(await rowsIn(t, 'dc_dl_all'), 7);

@@ -22,18 +22,24 @@ if not authorized and not str(frappe.form_dict.get("action") or "").startswith("
 
 
 def eligible_salespersons(txt=None, start=0, page_len=0):
-    # 2026-11-02 v3: eligible recipient = enabled User holding "Sales User" OR
-    # "Salesman" (direct Has Role, or via the user's Role Profile), linked to
-    # exactly ONE Active Employee (Lead Allocation.sales_person stores Employee ID).
+    # 2026-11-30 v4: eligible recipient = an enabled, non-group Sales Person whose Employee is Active and linked to an
+    # enabled User holding a role that opens My Leads ("Sales User", "Salesman" or "Lead Sales User", directly or via the
+    # user's Role Profile); exactly ONE such Employee per user (Lead Allocation.sales_person stores the Employee ID).
+    # v3 accepted any user with Sales User / Salesman, but Sales User is also given to accounts, admin and finance staff,
+    # so they appeared in the allocation search.
+    recv_roles = SALES_ROLES + ["Lead Sales User"]
+    sp_emps = [d.employee for d in frappe.get_all("Sales Person", filters={"enabled": 1, "is_group": 0, "employee": ["is", "set"]}, fields=["employee"], limit_page_length=0)]
+    if not sp_emps:
+        return []
     role_users = set([d.parent for d in frappe.get_all(
         "Has Role",
-        filters={"role": ["in", SALES_ROLES], "parenttype": "User"},
+        filters={"role": ["in", recv_roles], "parenttype": "User"},
         fields=["parent"],
         limit_page_length=0
     )])
     profiles = list(set([d.parent for d in frappe.get_all(
         "Has Role",
-        filters={"role": ["in", SALES_ROLES], "parenttype": "Role Profile"},
+        filters={"role": ["in", recv_roles], "parenttype": "Role Profile"},
         fields=["parent"],
         limit_page_length=0
     )]))
@@ -47,7 +53,7 @@ def eligible_salespersons(txt=None, start=0, page_len=0):
     if not users:
         return []
     emp_by_user = {}
-    for e in frappe.get_all("Employee", filters={"status": "Active", "user_id": ["in", [u.name for u in users]]}, fields=["name", "user_id"], limit_page_length=0):
+    for e in frappe.get_all("Employee", filters={"status": "Active", "name": ["in", sp_emps], "user_id": ["in", [u.name for u in users]]}, fields=["name", "user_id"], limit_page_length=0):
         emp_by_user.setdefault(e.user_id, []).append(e.name)
     out = []
     q = (txt or "").strip().lower()
@@ -303,7 +309,28 @@ if str(action or "").startswith("my_"):
                 outc = "No Response"
             if (not attempted) and outc == "No Response":
                 frappe.throw("Outcome 'No Response' conflicts with 'Conversation held'.")
-            new_status = v.get("status") or al.status
+            if (not attempted) and not outc:
+                frappe.throw("Select the outcome of the conversation.")
+            # 2026-11-30: the status follows the outcome (was: whatever status the form sent, so 61 of the first 102
+            # follow-ups left leads at "Assigned"). A missed call or an open answer keeps Interested / Quotation Required.
+            keep_st = ["Interested", "Quotation Required"]
+            cur_st = al.status
+            if outc == "Converted":
+                new_status = "Converted"
+            elif outc in ["Customer Not Interested", "Lost"]:
+                new_status = "Closed"
+            elif outc == "Customer Interested":
+                new_status = "Interested"
+            elif outc == "Quotation Required":
+                new_status = "Quotation Required"
+            elif outc == "No Response":
+                new_status = cur_st if cur_st in keep_st else "No Response"
+            elif outc in ["Follow Up Required", "Meeting Required"]:
+                new_status = cur_st if cur_st in keep_st else "Follow Up"
+            elif outc == "Pending":
+                new_status = cur_st if (cur_st in keep_st or cur_st == "Follow Up") else "Contacted"
+            else:
+                new_status = cur_st
             if new_status not in ST_OPTS:
                 frappe.throw("Invalid status.")
             if attempted and new_status in ["Contacted", "Interested", "Converted"]:

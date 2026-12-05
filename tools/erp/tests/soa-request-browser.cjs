@@ -31,7 +31,7 @@ const methods = {
     db.calls.push(Object.assign({ wf: 1 }, a));
     if (a.action === 'bootstrap') { return { today: TODAY, transfer_allowed: true, salespeople: [{ name: 'Sara Ali', enabled: 1 }, { name: 'Omar Khan', enabled: 1 }, { name: 'Fahad Noor', enabled: 0 }] }; }
     if (a.action === 'mine') { return { requests: db.wf }; }
-    if (a.action === 'customers') { return { customers: a.source === 'Fahad Noor' ? ['CUST-900', 'CUST-901', 'CUST-902'] : [] }; }
+    if (a.action === 'customers') { return { customers: a.source === 'Fahad Noor' ? ['CUST-001', 'CUST-002', 'CUST-003', 'CUST-900'] : [] }; /* CUST-900 is not one of the requester's customers */ }
     if (a.action === 'request_report' || a.action === 'request_transfer') { db.wf.unshift({ name: 'SWR-' + (100 + db.wf.length), kind: a.action === 'request_report' ? 'Customer Outstanding Report' : 'Customer Transfer', status: 'Pending', report_date: a.date, from_sales_person: a.source, to_sales_person: a.target }); return { ok: 1 }; }
     throw Object.assign(new Error('unexpected wf ' + a.action), { status: 500 });
   }
@@ -47,16 +47,19 @@ function expectPending(db) {
   return { fix, stale, wait, all: fix + stale + wait };
 }
 run({
-  slug: 'soa-request', folder: '04. Finance & Credit Control/SOA Request Dashboard', build, methods,
+  slug: 'soa-request', folder: '04. Finance & Credit Control/SOA Request Dashboard', build, methods, pendingTab: 'actions',
   figures: async (t, H, db) => {
-    H.assert.equal(await t.kpiVal(0), fmt(db.customers.length)); H.assert.equal(await t.kpiVal(1), money(db.customers.reduce((s, c) => s + c.outstanding, 0)) + 'SAR'); H.ok('customers and open balance = bootstrap');
-    const mine = db.reqs.filter(q => q.creation.slice(0, 7) === TODAY.slice(0, 7)); H.assert.equal(await t.kpiVal(2), fmt(mine.length)); H.ok('requests this month (' + mine.length + ')');
+    /* since 22-24 Nov the dashboard opens on New request (no Overview tab): the customer list carries the figures */
+    H.assert.equal(await t.$('#dms-tab-new').getAttribute('aria-selected'), 'true'); H.ok('opens on New request');
+    H.assert.equal(await t.$('.sr-c').count(), db.customers.length); H.assert.match(await t.$('[data-ref="content"]').innerText(), new RegExp(db.customers.length + ' customers')); H.ok('customer list = bootstrap (' + db.customers.length + ')');
+    const top = db.customers.slice().sort((a, b) => b.outstanding - a.outstanding)[0];
+    H.assert.equal(await t.$('.sr-c').first().getAttribute('data-v'), top.customer); H.ok('sorted by highest balance (' + top.customer + ' first)');
     const P = expectPending(db); H.assert.equal((await t.$('[data-act="pending"] b').innerText()).trim(), fmt(P.all)); H.ok('pending = to fix ' + P.fix + ' + no statement in 30 days ' + P.stale + ' + with Azrah ' + P.wait);
   },
   interactions: async (t, H, db) => {
-    await t.$('[data-act="tab"][data-v="overview"]').click(); await t.idle();
-    await t.$('button.dms-split-row').first().click(); await t.idle();
-    H.assert.equal(await t.$('#dms-tab-new').getAttribute('aria-selected'), 'true'); H.assert.equal(await t.$('.sr-c.dms-on').count(), 1); H.ok('a top-balance customer opens a new request for it');
+    await t.$('[data-act="tab"][data-v="new"]').click(); await t.idle();
+    await t.$('.sr-c').first().click(); await t.idle();
+    H.assert.equal(await t.$('.sr-c.dms-on').count(), 1); H.assert.equal(await t.$('.sr-c.dms-on').getAttribute('data-v'), await t.$('.sr-c').first().getAttribute('data-v')); H.ok('picking the top-balance customer starts a request for it');
     await t.$('[data-act="dt"][data-v="Customer Ledger"]').click(); await t.idle();
     H.assert.match(await t.$('.sr-form').innerText(), /differ by 1,200\.00 SAR/); H.ok('balance preview warns about the difference before sending');
     const cust = await t.$('.sr-c.dms-on').getAttribute('data-v');
@@ -65,17 +68,18 @@ run({
     H.assert.match(await t.$('.sr-form').innerText(), /Sent to Azrah for review/); H.ok('request created with customer, document and period; result shown');
     await t.$('[data-act="again"]').click(); await t.$('[data-act="dt"][data-v="Outstanding SOA"]').click(); await t.idle();
     H.assert.match(await t.$('.sr-form').innerText(), /2 of 3 Outstanding SOA requests left today/); H.ok('daily limit shown per document type');
-    await t.$('[data-act="tab"][data-v="log"]').click(); await t.idle(); H.assert.match(await t.$('[data-tbl="t_log"]').innerText(), /SOA-REQ-NEW/); H.ok('new request appears in My requests');
+    await t.$('[data-act="tab"][data-v="log"]').click(); await t.idle(); H.assert.match(await t.$('[data-tbl="t_log"]').innerText(), /LDG-REQ-NEW/); H.assert.equal(await t.$('[data-tbl="t_log"] a[href$="/SOA-REQ-NEW"]').count(), 1); H.ok('new request appears in My requests (shown as LDG-REQ-NEW for a ledger, linked to its real name)');
     await t.$('[data-act="tab"][data-v="transfer"]').click(); await t.idle();
     await t.$('select[data-wfd="source"]').selectOption('Fahad Noor'); await t.idle();
     await t.$('select[data-wfd="target"]').selectOption('Omar Khan'); await t.idle();
-    await t.$('input[data-wcust="CUST-900"]').check(); await t.$('input[data-wcust="CUST-902"]').check(); await t.$('textarea[data-wfd="note"]').fill('Fahad left the company');
+    H.assert.equal(await t.$('input[data-wcust]').count(), 3); H.assert.equal(await t.$('input[data-wcust="CUST-900"]').count(), 0); H.ok('transfer offers only customers of the source that the requester also has (CUST-900 hidden)');
+    await t.$('input[data-wcust="CUST-001"]').check(); await t.$('input[data-wcust="CUST-003"]').check(); await t.$('textarea[data-wfd="note"]').fill('Fahad left the company');
     await t.$('[data-act="wsubmit"][data-v="transfer"]').click(); await t.idle();
-    const tr = db.calls.filter(c => c.action === 'request_transfer').pop(); H.assert.equal(tr.source, 'Fahad Noor'); H.assert.equal(tr.target, 'Omar Khan'); H.assert.deepEqual(arr(tr.customers), ['CUST-900', 'CUST-902']); H.assert.equal(tr.note, 'Fahad left the company');
+    const tr = db.calls.filter(c => c.action === 'request_transfer').pop(); H.assert.equal(tr.source, 'Fahad Noor'); H.assert.equal(tr.target, 'Omar Khan'); H.assert.deepEqual(arr(tr.customers), ['CUST-001', 'CUST-003']); H.assert.equal(tr.note, 'Fahad left the company');
     H.ok('customer transfer request sends source, target, chosen customers and reason');
     await t.$('[data-act="tab"][data-v="report"]').click(); await t.idle(); await t.$('[data-act="wsubmit"][data-v="report"]').click(); await t.idle();
     H.assert.equal(db.calls.filter(c => c.action === 'request_report').pop().date, TODAY); H.ok('outstanding report requested as of today');
-    await t.$('[data-act="tab"][data-v="overview"]').click(); await t.idle();
+    await t.$('[data-act="tab"][data-v="new"]').click(); await t.idle();
   },
   quiet: () => { const db = build(); db.reqs = db.customers.map((c, i) => ({ name: 'Q' + i, customer: c.customer, customer_name: c.customer_name, document_type: 'Outstanding SOA', to_date: TODAY, status: 'Sent', creation: add(TODAY, -2) + ' 10:00:00' })); return db; }
 });
